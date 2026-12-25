@@ -322,11 +322,43 @@ local function sendFeedSnapshot()
 		end
 		return a.Seq > b.Seq
 	end)
-	local lines = {"**Tower Loot Feed**"}
+	local lines = {}
 	for _, entry in ordered do
 		table.insert(lines, formatEntryText(entry.Name, entry.Count, entry.Rarity))
 	end
-	ctx.SendWebhookMessage(table.concat(lines, "\n"))
+
+	local gameName = game.Name
+	local gameIconUrl
+	local productInfoOk, productInfo = pcall(function()
+		return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+	end)
+	if productInfoOk and type(productInfo) == "table" then
+		if type(productInfo.Name) == "string" and productInfo.Name ~= "" then
+			gameName = productInfo.Name
+		end
+		local iconAssetId = tonumber(productInfo.IconImageAssetId)
+		if iconAssetId and iconAssetId > 0 then
+			gameIconUrl = string.format(
+				"https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=150&height=150&format=png",
+				iconAssetId
+			)
+		end
+	end
+
+	local playerIconUrl = string.format(
+		"https://www.roblox.com/headshot-thumbnail/image?userId=%d&width=150&height=150&format=png",
+		LocalPlayer.UserId
+	)
+	local author = {name = gameName}
+	if gameIconUrl then author.icon_url = gameIconUrl end
+	ctx.SendWebhookMessage({
+		embeds = {{
+			author = author,
+			description = "━━━━━━━━━━━━━━━━━━\n" .. table.concat(lines, "\n") .. "\n━━━━━━━━━━━━━━━━━━",
+			footer = {text = LocalPlayer.Name, icon_url = playerIconUrl},
+			color = 5793266,
+		}},
+	})
 end
 
 local webhookLootFeature = "WebhookLootEnabled"

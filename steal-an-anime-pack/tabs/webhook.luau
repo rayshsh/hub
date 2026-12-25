@@ -65,7 +65,7 @@ return function(ctx)
 			return
 		end
 
-		table.insert(pendingPosts, {url = url, content = content})
+		table.insert(pendingPosts, {url = url, payload = content})
 		if busy then return end
 		busy = true
 		setStatus("Sending...")
@@ -73,7 +73,9 @@ return function(ctx)
 			while #pendingPosts > 0 do
 				local pending = table.remove(pendingPosts, 1)
 				local bodyOk, body = pcall(function()
-					return game:GetService("HttpService"):JSONEncode({content = pending.content})
+					local payload = pending.payload
+					if type(payload) ~= "table" then payload = {content = tostring(payload)} end
+					return game:GetService("HttpService"):JSONEncode(payload)
 				end)
 				local sent, response
 				if bodyOk then
