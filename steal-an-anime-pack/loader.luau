@@ -13,7 +13,7 @@ local function initializeHub()
 		pcall(env.RayHub.Unload)
 	end
 
-	local baseUrl = "https://raw.githubusercontent.com/rayshsh/hub/refs/heads/main/hub/"
+	local baseUrl = "https://raw.githubusercontent.com/rayshsh/hub/refs/heads/main/"
 	local fetch = env.RayHubFetch or function(url) return game:HttpGet(url) end
 	local function loadModule(path)
 		local source = fetch(baseUrl .. path)

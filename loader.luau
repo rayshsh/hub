@@ -1,6 +1,6 @@
 -- Shared RayHub entry point. Register experiences by GameId.
 local GAME_LOADERS = {
-	[10701622575] = "hub/steal-an-anime-pack/loader.luau",
+	[10701622575] = "steal-an-anime-pack/loader.luau",
 }
 
 if not game:IsLoaded() then game.Loaded:Wait() end
