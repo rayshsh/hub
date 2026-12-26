@@ -374,15 +374,15 @@ local function sendFeedSnapshot()
 			playerIconUrl = avatar.imageUrl
 		end
 	end
-	local author = {name = gameName}
-	if gameIconUrl then author.icon_url = gameIconUrl end
+	local embed = {
+		title = gameName,
+		description = "━━━━━━━━━━━━━━━━━━\n" .. table.concat(lines, "\n") .. "\n━━━━━━━━━━━━━━━━━━",
+		footer = {text = LocalPlayer.Name, icon_url = playerIconUrl},
+		color = 5793266,
+	}
+	if gameIconUrl then embed.thumbnail = {url = gameIconUrl} end
 	ctx.SendWebhookMessage({
-		embeds = {{
-			author = author,
-			description = "━━━━━━━━━━━━━━━━━━\n" .. table.concat(lines, "\n") .. "\n━━━━━━━━━━━━━━━━━━",
-			footer = {text = LocalPlayer.Name, icon_url = playerIconUrl},
-			color = 5793266,
-		}},
+		embeds = {embed},
 	})
 end
 
