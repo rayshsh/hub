@@ -329,26 +329,51 @@ local function sendFeedSnapshot()
 
 	local gameName = game.Name
 	local gameIconUrl
-	local productInfoOk, productInfo = pcall(function()
-		return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
-	end)
-	if productInfoOk and type(productInfo) == "table" then
-		if type(productInfo.Name) == "string" and productInfo.Name ~= "" then
-			gameName = productInfo.Name
+	local universeId = tonumber(game.GameId)
+	if universeId and universeId > 0 then
+		local httpService = game:GetService("HttpService")
+		local detailsOk, detailsBody = pcall(function()
+			return game:HttpGet(string.format("https://games.roblox.com/v1/games?universeIds=%d", universeId))
+		end)
+		if detailsOk then
+			local decodedOk, details = pcall(function() return httpService:JSONDecode(detailsBody) end)
+			local experience = if decodedOk and type(details) == "table" and type(details.data) == "table" then details.data[1] else nil
+			if type(experience) == "table" and type(experience.name) == "string" and experience.name ~= "" then
+				gameName = experience.name
+			end
 		end
-		local iconAssetId = tonumber(productInfo.IconImageAssetId)
-		if iconAssetId and iconAssetId > 0 then
-			gameIconUrl = string.format(
-				"https://www.roblox.com/asset-thumbnail/image?assetId=%d&width=150&height=150&format=png",
-				iconAssetId
-			)
+
+		local iconOk, iconBody = pcall(function()
+			return game:HttpGet(string.format(
+				"https://thumbnails.roblox.com/v1/games/icons?universeIds=%d&size=150x150&format=Png&isCircular=false",
+				universeId
+			))
+		end)
+		if iconOk then
+			local decodedOk, icons = pcall(function() return httpService:JSONDecode(iconBody) end)
+			local icon = if decodedOk and type(icons) == "table" and type(icons.data) == "table" then icons.data[1] else nil
+			if type(icon) == "table" and type(icon.imageUrl) == "string" and icon.imageUrl ~= "" then
+				gameIconUrl = icon.imageUrl
+			end
 		end
 	end
 
-	local playerIconUrl = string.format(
-		"https://www.roblox.com/headshot-thumbnail/image?userId=%d&width=150&height=150&format=png",
-		LocalPlayer.UserId
-	)
+	local playerIconUrl
+	local avatarOk, avatarBody = pcall(function()
+		return game:HttpGet(string.format(
+			"https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=%d&size=150x150&format=Png&isCircular=false",
+			LocalPlayer.UserId
+		))
+	end)
+	if avatarOk then
+		local decodedOk, avatars = pcall(function()
+			return game:GetService("HttpService"):JSONDecode(avatarBody)
+		end)
+		local avatar = if decodedOk and type(avatars) == "table" and type(avatars.data) == "table" then avatars.data[1] else nil
+		if type(avatar) == "table" and type(avatar.imageUrl) == "string" and avatar.imageUrl ~= "" then
+			playerIconUrl = avatar.imageUrl
+		end
+	end
 	local author = {name = gameName}
 	if gameIconUrl then author.icon_url = gameIconUrl end
 	ctx.SendWebhookMessage({
