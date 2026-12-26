@@ -374,10 +374,20 @@ local function sendFeedSnapshot()
 			playerIconUrl = avatar.imageUrl
 		end
 	end
+	local sessionSeconds = math.max(0, math.floor(os.clock() - (ctx.SessionStartedAt or os.clock())))
+	local sessionTime = string.format(
+		"%02d:%02d:%02d",
+		math.floor(sessionSeconds / 3600),
+		math.floor(sessionSeconds / 60) % 60,
+		sessionSeconds % 60
+	)
 	local embed = {
 		title = gameName,
 		description = "━━━━━━━━━━━━━━━━━━\n" .. table.concat(lines, "\n") .. "\n━━━━━━━━━━━━━━━━━━",
-		footer = {text = LocalPlayer.Name, icon_url = playerIconUrl},
+		footer = {
+			text = string.format("%s • %s", LocalPlayer.Name, sessionTime),
+			icon_url = playerIconUrl,
+		},
 		color = 5793266,
 	}
 	if gameIconUrl then embed.thumbnail = {url = gameIconUrl} end

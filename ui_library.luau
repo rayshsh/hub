@@ -875,7 +875,8 @@ function UI.new(options)
 	end
 
 	context = {
-		Alive = true, Players = Players, ReplicatedStorage = options.ReplicatedStorage or game:GetService("ReplicatedStorage"),
+		Alive = true, SessionStartedAt = sessionStarted, Players = Players,
+		ReplicatedStorage = options.ReplicatedStorage or game:GetService("ReplicatedStorage"),
 		player = player, State = State, CONFIG = options.CONFIG or {DefaultHotkey = State.Hotkey},
 		ConfigAdapters = ConfigAdapters, FeatureHandlers = FeatureHandlers, CleanupHandlers = CleanupHandlers,
 		SetFeature = SetFeature, GetFeature = GetFeature, notify = notify, onChange = onChange,
