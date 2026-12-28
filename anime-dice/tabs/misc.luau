@@ -156,6 +156,9 @@ local function runtimeFunction(name)
 	if name == "queue_on_teleport" then
 		local available, queue = pcall(function() return queue_on_teleport end)
 		if available and type(queue) == "function" then return queue end
+	elseif name == "clear_teleport_queue" then
+		local available, clear = pcall(function() return clear_teleport_queue end)
+		if available and type(clear) == "function" then return clear end
 	elseif name == "request" then
 		local available, requestFn = pcall(function() return request end)
 		if available and type(requestFn) == "function" then return requestFn end
@@ -167,6 +170,11 @@ local function setAutoExecute(enabled)
 	if not enabled then
 		if not ctx.Alive then return end
 		env.RayHubAutoExecuteEnabled = false
+		local clear = runtimeFunction("clear_teleport_queue")
+		if clear then
+			local ok, err = pcall(clear)
+			if not ok then warn("[RayHub] Could not clear teleport queue: " .. tostring(err)) end
+		end
 		return
 	end
 	env.RayHubAutoExecuteEnabled = true

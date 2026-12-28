@@ -117,7 +117,21 @@ return function(ctx)
 		-- Preserve the preference when the UI is unloaded for a reload.
 		if not ctx.Alive then return end
 		env.RayHubAutoExecuteEnabled = enabled
-		if not enabled or queued then return end
+		if not enabled then
+			local clear = env.clear_teleport_queue
+			if type(clear) ~= "function" then clear = _G.clear_teleport_queue end
+			if type(clear) ~= "function" then
+				local ok, current = pcall(getfenv, 0)
+				if ok and type(current) == "table" then clear = current.clear_teleport_queue end
+			end
+			if type(clear) == "function" then
+				local ok, err = pcall(clear)
+				if not ok then warn("[RayHub] Could not clear teleport queue: " .. tostring(err)) end
+			end
+			queued = false
+			return
+		end
+		if queued then return end
 
 		local queue = env.queue_on_teleport
 		if type(queue) ~= "function" then queue = _G.queue_on_teleport end
