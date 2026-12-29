@@ -175,9 +175,7 @@ end
 
 -- RayHub controls and inline loot feed
 local tab = ctx.addTab(2, "Tower")
-local card = ctx.makeCard(tab.left, nil, "Auto Tower")
-local placeholder = ctx.makeLine(card, 1, 12, ctx.THEME.subtext)
-placeholder.Text = "To be implemented"
+local card = ctx.makeCard(tab.left, nil, "Auto Dungeon")
 local divider = ctx.create("Frame", {
 	LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Parent = card,
 })
@@ -707,5 +705,316 @@ end)
 -- Initial baselines
 snapshotAttributes()
 snapshotData()
+
+----------------------------------------------------------------
+-- Auto Dungeon
+----------------------------------------------------------------
+
+do
+local player = Players.LocalPlayer
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local isDungeonPlace =
+	workspace:FindFirstChild("DungeonRoom") ~= nil
+	and workspace:FindFirstChild("DungeonFighters") ~= nil
+
+local towerConfig = require(ReplicatedStorage.Shared.Configs.TowerConfig)
+local selectedDungeon
+local autoDungeon = false
+local lastStartedDungeon
+
+local gui = ctx.gui
+local startChosenDungeon
+local status
+
+local controls = ctx.create("Frame", {
+	LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1, Parent = card,
+}, {ctx.vlist(4)})
+
+local waveLine = ctx.makeLine(controls, 1, 12, ctx.THEME.text, Enum.Font.GothamBold)
+waveLine.Visible = isDungeonPlace
+
+local dropdown = ctx.makeDropdown(controls, 2, {
+	placeholder = "Choose a dungeon",
+	emptyText = "No dungeons available",
+	onSelect = function(name)
+		selectedDungeon = name
+		lastStartedDungeon = nil
+		status.Text = "Selected: " .. name
+		startChosenDungeon()
+	end,
+})
+
+ctx.State.Features.AutoDungeon = false
+ctx.State.Features.AutoUlt = false
+ctx.makeToggle(controls, 3, "Auto Dungeon", "AutoDungeon")
+ctx.makeToggle(controls, 4, "Auto Ult", "AutoUlt")
+
+local ultLine = ctx.makeLine(controls, 5, 11, ctx.THEME.subtext)
+ultLine.Text = "Auto Ult: unavailable"
+ultLine.Visible = false
+
+-- Hidden, as in the original script.
+status = ctx.makeLine(controls, 6, 11, ctx.THEME.subtext)
+status.Text = "Choose a dungeon"
+status.Visible = false
+
+if isDungeonPlace then
+	waveLine.Text = "Wave …"
+	task.spawn(function()
+		local playerGui = player:WaitForChild("PlayerGui")
+		local waveLabel = playerGui:WaitForChild("DungeonHud")
+			:WaitForChild("TopBar"):WaitForChild("Banner"):WaitForChild("wAVE")
+		local function updateWave()
+			waveLine.Text = waveLabel.Text
+		end
+		waveLabel:GetPropertyChangedSignal("Text"):Connect(updateWave)
+		updateWave()
+	end)
+end
+
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local keys = {Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four}
+local keyDelay = 0.2
+local autoUltEnabled = false
+local ultRun = 0
+
+ctx.FeatureHandlers.AutoUlt = function(enabled)
+	autoUltEnabled = enabled
+	ultRun += 1
+	if not autoUltEnabled then
+		return
+	end
+	ultLine.Visible = false
+
+	local myRun = ultRun
+	task.spawn(function()
+		while autoUltEnabled and myRun == ultRun and gui.Parent do
+			for _, key in ipairs(keys) do
+				if not autoUltEnabled or myRun ~= ultRun or not gui.Parent then
+					return
+				end
+				local isDungeonPlace =
+					workspace:FindFirstChild("DungeonRoom") ~= nil
+					and workspace:FindFirstChild("DungeonFighters") ~= nil
+
+				if not isDungeonPlace then
+					task.wait(keyDelay)
+					continue
+				end
+
+				if not UserInputService:GetFocusedTextBox() then
+					local pressed, err = pcall(function()
+						VirtualInputManager:SendKeyEvent(true, key, false, game)
+					end)
+					if not pressed then
+						if myRun == ultRun then
+							autoUltEnabled = false
+							ultRun += 1
+							ctx.State.Features.AutoUlt = false
+							ctx.notify()
+							ultLine.Visible = true
+						end
+						warn("[AutoDungeonPicker] Synthetic key input unavailable: " .. tostring(err))
+						return
+					end
+					task.wait(0.05)
+					pcall(function()
+						VirtualInputManager:SendKeyEvent(false, key, false, game)
+					end)
+				end
+				task.wait(keyDelay)
+			end
+		end
+	end)
+end
+
+local function isRaid(name, info)
+	local lowerName = string.lower(name)
+	local lowerType = string.lower(tostring(info.Type or info.Mode or ""))
+	return string.find(lowerName, "raid", 1, true) ~= nil
+		or lowerType == "raid"
+		or info.Raid == true
+end
+
+local requestInProgress = false
+local nextAttemptAt = 0
+
+function startChosenDungeon()
+	if workspace:FindFirstChild("DungeonRoom") ~= nil
+		and workspace:FindFirstChild("DungeonFighters") ~= nil then
+		return
+	end
+
+	if requestInProgress or not autoDungeon or not selectedDungeon or lastStartedDungeon == selectedDungeon then
+		return
+	end
+
+	if os.clock() < nextAttemptAt then
+		status.Text = "Please wait before starting again"
+		return
+	end
+
+	local dungeonName = selectedDungeon
+	local moduleOk, dungeonModule = pcall(require, ReplicatedStorage.UI.Modules.Dungeons)
+	local partyConfig = towerConfig.Party
+	local remoteConfig = partyConfig and partyConfig.Remote
+	local remoteFolder = remoteConfig and ReplicatedStorage.Remotes:FindFirstChild(remoteConfig.Namespace)
+	if not moduleOk or type(dungeonModule) ~= "table" or type(dungeonModule.SavedTeam) ~= "function"
+		or not remoteFolder then
+		status.Text = "Dungeon system is not ready yet"
+		return
+	end
+
+	local setTeamRemote = remoteFolder:FindFirstChild(remoteConfig.SetTeam)
+	local openRemote = remoteFolder:FindFirstChild(remoteConfig.Open)
+	local startRemote = remoteFolder:FindFirstChild(remoteConfig.Start)
+	if not (setTeamRemote and openRemote and startRemote)
+		or not setTeamRemote:IsA("RemoteFunction")
+		or not openRemote:IsA("RemoteFunction")
+		or not startRemote:IsA("RemoteFunction") then
+		status.Text = "Dungeon remotes are unavailable"
+		return
+	end
+
+	requestInProgress = true
+	lastStartedDungeon = dungeonName
+	status.Text = "Selecting team for " .. dungeonName .. "..."
+	task.spawn(function()
+		local ok, result = pcall(function()
+			-- Match the built-in Continue path: submit the team before opening the party.
+			local team = dungeonModule.SavedTeam()
+			if type(team) ~= "table" or #team == 0 then
+				team = {}
+				local unitKit = dungeonModule.UnitKit
+				local units = type(unitKit) == "table" and type(unitKit.List) == "function"
+					and unitKit.List() or {}
+				local teamLimit = type(dungeonModule._TeamCap) == "function"
+					and dungeonModule._TeamCap() or tonumber(towerConfig.TeamSize) or 5
+				for _, unit in ipairs(units) do
+					local record = type(unit) == "table" and unit.Record
+					if type(record) == "table" and record.Id ~= nil then
+						table.insert(team, record.Id)
+						if #team >= teamLimit then
+							break
+						end
+					end
+				end
+			end
+			if #team == 0 then
+				return {Success = false, Message = "No eligible dungeon units found"}
+			end
+
+			local configured = setTeamRemote:InvokeServer(team)
+			if type(configured) ~= "table" or not configured.Success then
+				return {Success = false, Message = type(configured) == "table" and configured.Message or nil}
+			end
+
+			task.wait(0.6)
+			if not autoDungeon or selectedDungeon ~= dungeonName then
+				return {Success = false, Message = "Start canceled"}
+			end
+			local opened = openRemote:InvokeServer(dungeonName)
+			if type(opened) ~= "table" or not opened.Success then
+				return {Success = false, Message = type(opened) == "table" and opened.Message or nil}
+			end
+
+			task.wait(0.6)
+			if not autoDungeon or selectedDungeon ~= dungeonName then
+				return {Success = false, Message = "Start canceled"}
+			end
+			return startRemote:InvokeServer()
+		end)
+
+		requestInProgress = false
+		nextAttemptAt = os.clock() + 1
+		if type(result) == "table" and type(result.Message) == "string"
+			and string.find(string.lower(result.Message), "slow down", 1, true) then
+			nextAttemptAt = os.clock() + 5
+		end
+		if not autoDungeon then
+			lastStartedDungeon = nil
+			return
+		end
+		if not ok or type(result) ~= "table" or not result.Success then
+			lastStartedDungeon = nil
+			status.Text = (type(result) == "table" and type(result.Message) == "string" and result.Message)
+				or "Could not start dungeon"
+			return
+		end
+		status.Text = "Starting " .. dungeonName .. " with your best available team"
+	end)
+end
+
+local function refreshDungeons()
+	local priorSelection = selectedDungeon
+
+	local names = {}
+	for name, info in pairs(towerConfig.Dungeons or {}) do
+		if type(name) == "string" and type(info) == "table" and not isRaid(name, info) then
+			table.insert(names, name)
+		end
+	end
+	table.sort(names, function(a, b)
+		local left = string.lower(a)
+		local right = string.lower(b)
+		return left == right and a < b or left < right
+	end)
+
+	local foundSelection = table.find(names, priorSelection) ~= nil
+	dropdown.SetOptions(names)
+
+	if not foundSelection then
+		selectedDungeon = names[1]
+		lastStartedDungeon = nil
+		if selectedDungeon then
+			status.Text = "Selected: " .. selectedDungeon
+		else
+			status.Text = "No dungeons available"
+		end
+	end
+	dropdown.SetValue(selectedDungeon)
+end
+
+ctx.FeatureHandlers.AutoDungeon = function(enabled)
+	autoDungeon = enabled
+	if autoDungeon then
+		lastStartedDungeon = nil
+		startChosenDungeon()
+	else
+		status.Text = selectedDungeon and ("Selected: " .. selectedDungeon) or "Choose a dungeon"
+	end
+end
+
+-- Saved configs keep the chosen dungeon alongside the toggles.
+ctx.ConfigAdapters.autoDungeon = {
+	get = function()
+		return {dungeon = selectedDungeon}
+	end,
+	set = function(data)
+		if type(data) ~= "table" or not (towerConfig.Dungeons or {})[data.dungeon] then return end
+		selectedDungeon = data.dungeon
+		lastStartedDungeon = nil
+		dropdown.SetValue(selectedDungeon)
+		status.Text = "Selected: " .. selectedDungeon
+		startChosenDungeon()
+	end,
+}
+
+refreshDungeons()
+
+-- Rebuild from TowerConfig so additions made in future config revisions appear automatically.
+task.spawn(function()
+	while gui.Parent do
+		task.wait(10)
+		refreshDungeons()
+	end
+end)
+end
 
 end
