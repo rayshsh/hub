@@ -1,16 +1,7 @@
---!strict
 return function(ctx)
--- RealTimeLootFeed
--- Shows loot obtained during a dungeon run in real time in a single panel.
--- Dynamically detects loot by watching LocalPlayer attributes and PlayerData
--- numbers: at run start every value is snapshotted, and any value that
--- increases during the run is displayed as loot (delta only, never totals).
--- No existing game scripts are modified.
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Optional config modules (loaded defensively so the feed still works if one is missing)
 local function safeRequire(path)
 	local ok, result = pcall(require, path)
 	if ok then
@@ -27,7 +18,6 @@ local receiver = modules and modules:FindFirstChild("DataReceiver")
 local CharacterConfig = safeRequire(configs and configs:FindFirstChild("CharacterConfig"))
 local ItemConfig = safeRequire(configs and configs:FindFirstChild("ItemConfig"))
 local DungeonRewards = safeRequire(configs and configs:FindFirstChild("DungeonRewards"))
-local RarityColors = safeRequire(data and data:FindFirstChild("RarityColors"))
 local PacksConfig = safeRequire(configs and configs:FindFirstChild("PacksConfig"))
 local TowerConfig = safeRequire(configs and configs:FindFirstChild("TowerConfig"))
 local PlayerData = safeRequire(receiver and receiver:FindFirstChild("PlayerData"))
@@ -37,59 +27,6 @@ if not LocalPlayer then
 	return
 end
 
--- Fallback palette for rarities not present in RarityColors
-local FALLBACK_RARITY_COLORS = {
-	Common = Color3.fromRGB(180, 180, 180),
-	Uncommon = Color3.fromRGB(50, 205, 50),
-	Rare = Color3.fromRGB(0, 150, 255),
-	Epic = Color3.fromRGB(148, 0, 211),
-	Legendary = Color3.fromRGB(255, 215, 0),
-	Mythical = Color3.fromRGB(255, 80, 80),
-	Cosmic = Color3.fromRGB(120, 80, 255),
-	Divine = Color3.fromRGB(255, 235, 130),
-	Omniversal = Color3.fromRGB(90, 220, 255),
-	Eternal = Color3.fromRGB(170, 0, 255),
-	Primordial = Color3.fromRGB(255, 120, 255),
-	Exclusive = Color3.fromRGB(0, 255, 200),
-	Godlike = Color3.fromRGB(255, 165, 0),
-	Absolute = Color3.fromRGB(255, 255, 255),
-	Immortal = Color3.fromRGB(255, 60, 60),
-	Supreme = Color3.fromRGB(60, 255, 255),
-	Divinity = Color3.fromRGB(255, 220, 120),
-}
-
-local function getRarityColor(rarity)
-	if RarityColors and rarity then
-		local color = RarityColors[rarity]
-		if color then
-			return color
-		end
-	end
-	if rarity and FALLBACK_RARITY_COLORS[rarity] then
-		return FALLBACK_RARITY_COLORS[rarity]
-	end
-	-- Derive a stable color from the rarity name so unknown tiers still look distinct
-	if rarity then
-		local hash = 0
-		for i = 1, #rarity do
-			hash = (hash * 31 + string.byte(rarity, i)) % 360
-		end
-		return Color3.fromHSV(hash / 360, 0.65, 1)
-	end
-	return Color3.fromRGB(200, 200, 200)
-end
-
--- Converts a Color3 to a RichText hex color string
-local function toHex(color)
-	return string.format("#%02x%02x%02x",
-		math.floor(color.R * 255 + 0.5),
-		math.floor(color.G * 255 + 0.5),
-		math.floor(color.B * 255 + 0.5))
-end
-
--- Rarity hierarchy, resolved at runtime from the game's own configs so new
--- or reordered tiers are followed automatically. Entries are sorted by this
--- so they stay in a stable order instead of jumping around as loot arrives.
 local rarityRanks = nil
 
 local function buildRarityRanks()
@@ -123,17 +60,12 @@ local function getRarityRank(rarity)
 	return buildRarityRanks()[rarity] or 0
 end
 
--- Loot feed exclusions: progression stats that increase during a run but are
--- not items obtained
 local EXCLUDED_LOOT = {
 	["speed"] = true,
 	["cash"] = true,
 	["dungeon experience"] = true,
 }
 
--- Pity counters track guarantee progress, not items obtained. The dungeon's
--- pity store name comes from TowerConfig.Dungeon.PityStore, and any other
--- pity-named field (summon/craft pity, etc.) is filtered by the same check.
 local pityStoreName = nil
 if TowerConfig and type(TowerConfig.Dungeon) == "table" and type(TowerConfig.Dungeon.PityStore) == "string" then
 	pityStoreName = string.lower(TowerConfig.Dungeon.PityStore)
@@ -146,11 +78,10 @@ local function isExcludedLoot(key)
 	if pityStoreName and key == pityStoreName then
 		return true
 	end
-	-- Catch any pity counter regardless of prefix/suffix (e.g. "valleypitycount_v1")
+
 	return string.find(key, "pity", 1, true) ~= nil
 end
 
--- Build a quick lookup for ItemConfig items by Id
 local itemById = {}
 if ItemConfig and type(ItemConfig.Items) == "table" then
 	for _, item in ItemConfig.Items do
@@ -160,7 +91,6 @@ if ItemConfig and type(ItemConfig.Items) == "table" then
 	end
 end
 
--- Lookup of pack drops defined by the dungeon reward table (matches the game's own logic)
 local dungeonPacks = {}
 if DungeonRewards and type(DungeonRewards.Drops) == "table" then
 	for _, drop in DungeonRewards.Drops do
@@ -229,10 +159,6 @@ local function subscribePlayerData(key, callback)
 	end
 end
 
-----------------------------------------------------------------
--- Loot feed logic
-----------------------------------------------------------------
-
 local MAX_ENTRIES = 50
 local entriesByKey = {}
 local entrySeq = 0
@@ -240,9 +166,6 @@ local totalEntries = 0
 local webhookInterval = 30 * 60
 local webhookLoopGeneration = 0
 
--- Normalizes a display name into the stacking key so the same item always
--- stacks even when its name arrives with different casing, extra spacing, or
--- a plural "s" from a different data field (e.g. "Trait Reroll" vs "Trait Rerolls")
 local function normalizeKey(name)
 	local key = tostring(name)
 	key = string.gsub(key, "^%s+", "")
@@ -251,8 +174,6 @@ local function normalizeKey(name)
 	return string.lower(key)
 end
 
--- Finds an existing entry for a display name, also matching singular/plural
--- variants so "Gems" stacks with "Gem" and "Rerolls" with "Reroll"
 local function findEntry(rawName)
 	local key = normalizeKey(rawName)
 	local existing = entriesByKey[key]
@@ -273,15 +194,12 @@ local function findEntry(rawName)
 	return key, nil
 end
 
--- Formats one loot line: rarity-colored name, dimmed count
 local function formatEntryText(name, count, rarity)
 	local countText = if count % 1 == 0 then tostring(count) else string.format("%.2g", count)
 	-- Render using the RayHub text theme.
 	return string.format("%s x%s", name, countText)
 end
 
--- Rebuilds the single text list from all tracked entries, sorted by rarity
--- tier first, then newest within a tier
 local function rebuildText()
 	if totalEntries == 0 then
 		entriesLabel.Text = ""
@@ -417,14 +335,11 @@ ctx.makeToggle(card, 4, "Webhook Loot", webhookLootFeature)
 local function addEntry(info)
 	local key, existing = findEntry(info.Name)
 
-	-- Skip excluded non-loot stats (Speed, Cash, Dungeon Experience, pity counters)
 	if isExcludedLoot(key) then
 		return
 	end
 
 	if existing then
-		-- Stack: same item adds to the existing entry's count (x2 + x5 -> x7)
-		-- and the entry keeps its place in the rarity-sorted list
 		existing.Count += info.Amount or 1
 		rebuildText()
 		return
@@ -440,7 +355,6 @@ local function addEntry(info)
 		Seq = entrySeq,
 	}
 
-	-- Trim the oldest entries if the feed grows too long
 	while totalEntries > MAX_ENTRIES do
 		local oldestKey, oldest = nil, nil
 		for k, v in entriesByKey do
@@ -465,14 +379,7 @@ local function clearFeed()
 	panel.Visible = false
 end
 
-----------------------------------------------------------------
--- Inventory record detection
---
--- The game also marks items "Won in this dungeon" via inventory records
--- (ClaimedAt >= DungeonSince). We watch that data live as a second channel.
-----------------------------------------------------------------
-
-local knownIds = {} -- record Ids already baselined (already shown or predating the run)
+local knownIds = {} 
 local baselineTaken = false
 
 local function collectRecords()
@@ -499,9 +406,6 @@ local function takeBaseline()
 	local dungeonSince = tonumber(LocalPlayer:GetAttribute("DungeonSince"))
 	table.clear(knownIds)
 	for _, record in collectRecords() do
-		-- While in a dungeon, records claimed during this run are not baselined,
-		-- so the run's loot so far shows in the feed (matches the game's
-		-- "Won in this dungeon" marking logic).
 		if not dungeonSince or not record.ClaimedAt or not (dungeonSince <= record.ClaimedAt) then
 			knownIds[record.Id] = true
 		end
@@ -509,7 +413,6 @@ local function takeBaseline()
 	baselineTaken = true
 end
 
--- Resolves an inventory record into display info for the feed
 local function resolveRecord(record)
 	if record.Kind == "Pack" and record.PackName then
 		local config = dungeonPacks[record.PackName]
@@ -564,29 +467,15 @@ local function scanInventory()
 	end
 end
 
-----------------------------------------------------------------
--- Dynamic value detection
---
--- No item, attribute, or data-field names are hardcoded. When a dungeon run
--- starts we snapshot every LocalPlayer attribute and every top-level
--- PlayerData number. While the run is active, any value that INCREASES is
--- shown as loot using only the amount obtained (the delta), never the
--- player's total. Decreases (spending) just move the baseline, and changes
--- that happen outside an active run are ignored.
-----------------------------------------------------------------
-
 local attributeBaselines = {}
 local dataBaselines = {}
 
--- Derives a display name from a raw key: "GoldenSealCount" -> "Golden Seal"
 local function prettifyName(raw)
 	local name = string.gsub(tostring(raw), "Count$", "")
 	name = string.gsub(name, "(%l)(%u)", "%1 %2")
 	return name
 end
 
--- Bookkeeping fields (timestamps, playtime, versions, etc.) change over time
--- but are not loot, so they are never displayed
 local function isBookkeepingField(key)
 	local k = tostring(key)
 	return k:match("Last") ~= nil
@@ -621,25 +510,18 @@ local function snapshotData()
 	end
 end
 
--- Resolves a raw key into display info, using the game's item config for
--- rarity when the key matches a known item
 local function resolveMeta(rawKey)
 	local pretty = prettifyName(rawKey)
-	-- Also try the bare Id ("GoldenSealCount" -> "GoldenSeal") so mirrored
-	-- cosmetic count attributes resolve their ItemConfig rarity
 	local bare = string.gsub(tostring(rawKey), "Count$", "")
 	local item = itemById[pretty] or itemById[rawKey] or itemById[bare]
 	return pretty, item and item.Rarity, item ~= nil
 end
 
--- Track connections through RayHub so unloading disconnects them.
 trackConnection(LocalPlayer.AttributeChanged, function(attr)
 	local value = LocalPlayer:GetAttribute(attr)
 	local baseline = attributeBaselines[attr]
 	attributeBaselines[attr] = value
 
-	-- DungeonSince is the run marker; bookkeeping fields are not loot;
-	-- changes outside an active run are not loot
 	if attr == "DungeonSince" or isBookkeepingField(attr) or not isRunActive() then
 		return
 	end
@@ -654,23 +536,16 @@ trackConnection(LocalPlayer.AttributeChanged, function(attr)
 	end
 end)
 
-----------------------------------------------------------------
--- Wiring
-----------------------------------------------------------------
-
--- Watch the inventory for new loot records
 if PlayerData and type(PlayerData.Subscribe) == "function" then
 	subscribePlayerData("Inventory", function()
 		scanInventory()
 	end)
 
-	-- Make sure the inventory data gets requested/synced
 	if type(PlayerData.Request) == "function" then
 		pcall(PlayerData.Request, "Inventory")
 	end
 end
 
--- Any top-level PlayerData number that increases during the run is loot
 if PlayerData and type(PlayerData.Subscribe) == "function" then
 	subscribePlayerData(nil, function(data)
 		if type(data) ~= "table" then
@@ -693,8 +568,6 @@ if PlayerData and type(PlayerData.Subscribe) == "function" then
 	end)
 end
 
--- Reset the feed and re-snapshot baselines whenever a new run starts, so
--- pre-run totals are never shown as loot
 trackConnection(LocalPlayer:GetAttributeChangedSignal("DungeonSince"), function()
 	clearFeed()
 	takeBaseline()
@@ -705,10 +578,6 @@ end)
 -- Initial baselines
 snapshotAttributes()
 snapshotData()
-
-----------------------------------------------------------------
--- Auto Dungeon
-----------------------------------------------------------------
 
 do
 local player = Players.LocalPlayer
@@ -735,7 +604,7 @@ local controls = ctx.create("Frame", {
 	BackgroundTransparency = 1, Parent = card,
 }, {ctx.vlist(4)})
 
-local waveLine = ctx.makeLine(controls, 1, 12, ctx.THEME.text, Enum.Font.GothamBold)
+local waveLine = ctx.makeLine(controls, 5, 12, ctx.THEME.text, Enum.Font.GothamBold)
 waveLine.Visible = isDungeonPlace
 
 local dropdown = ctx.makeDropdown(controls, 2, {
@@ -754,12 +623,12 @@ ctx.State.Features.AutoUlt = false
 ctx.makeToggle(controls, 3, "Auto Dungeon", "AutoDungeon")
 ctx.makeToggle(controls, 4, "Auto Ult", "AutoUlt")
 
-local ultLine = ctx.makeLine(controls, 5, 11, ctx.THEME.subtext)
+local ultLine = ctx.makeLine(controls, 6, 11, ctx.THEME.subtext)
 ultLine.Text = "Auto Ult: unavailable"
 ultLine.Visible = false
 
 -- Hidden, as in the original script.
-status = ctx.makeLine(controls, 6, 11, ctx.THEME.subtext)
+status = ctx.makeLine(controls, 7, 11, ctx.THEME.subtext)
 status.Text = "Choose a dungeon"
 status.Visible = false
 
@@ -1008,13 +877,603 @@ ctx.ConfigAdapters.autoDungeon = {
 
 refreshDungeons()
 
--- Rebuild from TowerConfig so additions made in future config revisions appear automatically.
 task.spawn(function()
 	while gui.Parent do
 		task.wait(10)
 		refreshDungeons()
 	end
 end)
+end
+
+local raidOk, raidError = pcall(function()
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local TowerConfig = require(ReplicatedStorage.Shared.Configs.TowerConfig)
+local RunService = game:GetService("RunService")
+
+local RaidMenuConfig: any = nil
+do
+	local raidModule = ReplicatedStorage.Shared.Configs:FindFirstChild("RaidMenuConfig")
+	if raidModule then
+		local ok, result = pcall(require, raidModule)
+		if ok and type(result) == "table" and type(result.Raids) == "table"
+			and type(result.Get) == "function" and type(result.LockText) == "function" then
+			RaidMenuConfig = result
+		end
+	end
+end
+local Remotes = require(ReplicatedStorage.Shared.Modules.Remotes)
+local PlayerData = require(ReplicatedStorage.Shared.Modules.DataReceiver.PlayerData)
+
+local LocalPlayer = Players.LocalPlayer
+
+local statusLabel: TextLabel? = nil
+local function setStatus(message: string, _duration: number?)
+	if statusLabel then
+		statusLabel.Text = message
+	end
+end
+
+local Party: any = (TowerConfig :: any).Party or {}
+local PartyRemote: any = Party.Remote
+local canStartRaid = RaidMenuConfig ~= nil
+	and type(PartyRemote) == "table"
+	and type(PartyRemote.Namespace) == "string"
+	and type(PartyRemote.Open) == "string"
+	and type(PartyRemote.SetTeam) == "string"
+	and type(PartyRemote.Start) == "string"
+local RaidModes = require(ReplicatedStorage.Shared.Configs.RaidModes)
+local Texts = Party.Texts or {}
+
+local PacksConfig = require(ReplicatedStorage.Shared.Configs.PacksConfig)
+local CharacterConfig = require(ReplicatedStorage.Shared.Configs.CharacterConfig)
+local TowerUtil = require(ReplicatedStorage.Shared.Utilities.TowerUtil)
+
+local Workspace = game:GetService("Workspace")
+
+local function getRaidNames(): {string}
+	local names = {}
+	if RaidMenuConfig and type(RaidMenuConfig.Raids) == "table" then
+		for _, raid in ipairs(RaidMenuConfig.Raids) do
+			if type(raid.Name) == "string" then
+				table.insert(names, raid.Name)
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local DATA_TIMEOUT_SECONDS = 10
+
+local function fetchData(key: string): any
+	local data = PlayerData.Get(key)
+	if data ~= nil then
+		return data
+	end
+
+	local result: any = nil
+	local done = false
+	task.spawn(function()
+		result = (PlayerData :: any).Fetch(key)
+		done = true
+	end)
+
+	local deadline = os.clock() + DATA_TIMEOUT_SECONDS
+	while not done and os.clock() < deadline do
+		task.wait(0.1)
+	end
+
+	return result
+end
+
+local STAGE_EXCLUDED = {
+	Dungeons = true,
+	DungeonPack = true,
+	InfinityCastle = true,
+	ValleyOfTheEnd = true,
+	InfiniteTrain = true,
+	KrampusRaid = true,
+	GhoulsPlayground = true,
+}
+
+local function getPlayableUnits(): ({any}, string)
+	local Inventory: any = fetchData("Inventory")
+	if type(Inventory) ~= "table" or type((Inventory :: any).Packs) ~= "table" then
+		return {}, "inventory"
+	end
+	local Packs: any = (Inventory :: any).Packs
+
+	local RarityRank: any = (PacksConfig :: any).RarityRank
+	if type(RarityRank) ~= "table" then
+		RarityRank = {}
+	end
+
+	local function isPlayable(record: any): boolean
+		local character = (CharacterConfig :: any).Get(record.CharacterName)
+		if character == nil then
+			return false
+		end
+
+		if STAGE_EXCLUDED[tostring((character :: any).Stage)] then
+			return false
+		end
+
+		local NeverPlayable = (TowerUtil :: any).NeverPlayable
+		if NeverPlayable and NeverPlayable[record.CharacterName] then
+			return false
+		end
+
+		local rarity = record.Rarity or (character :: any).Rarity
+		local rank = RarityRank[rarity]
+		if rank == nil then
+			return false
+		end
+
+		return (RarityRank.Cosmic or 7) <= rank
+	end
+
+	local items = {}
+	local totalRecords = 0
+	local characterRecords = 0
+	for _, category in ipairs({"Backpack", "Placed"}) do
+		local records = if type(Packs[category]) == "table" then Packs[category] else {}
+		for _, record in pairs(records) do
+			if type(record) == "table" then
+				totalRecords += 1
+				if (PacksConfig :: any).IsCharacter(record) then
+					characterRecords += 1
+				end
+				if (PacksConfig :: any).IsCharacter(record)
+					and record.OpeningCommittedAt == nil
+					and type(record.CharacterName) == "string"
+					and isPlayable(record) then
+					table.insert(items, {Record = record, Stats = (TowerUtil :: any).GetStats(record)})
+				end
+			end
+		end
+	end
+
+	if #items == 0 then
+		if totalRecords == 0 then
+			return {}, "inventory-empty"
+		elseif characterRecords == 0 then
+			return {}, "no-characters"
+		else
+			return {}, "no-eligible"
+		end
+	end
+
+	table.sort(items, function(left, right)
+		return right.Stats.Damage < left.Stats.Damage
+	end)
+
+	return items, ""
+end
+
+local function getTeamToUse(): ({any}, string)
+	local units, reason = getPlayableUnits()
+
+	local data = fetchData(TowerConfig.DataName)
+	local cap = (TowerUtil :: any).GetTeamSize(data)
+
+	local result = {}
+	for i = 1, math.min(cap, #units) do
+		table.insert(result, units[i].Record.Id)
+	end
+
+	if #result == 0 and reason == "" then
+		reason = "no-eligible"
+	end
+
+	return result, reason
+end
+
+local TELEPORT_GRACE_SECONDS = 20
+local raidStartPending = false
+
+local delayedStartToken: any = nil
+
+local ArenaAttribute = if type(TowerConfig.Dungeon) == "table"
+	then (TowerConfig.Dungeon :: any).ArenaAttribute or "DungeonArena"
+	else "DungeonArena"
+
+local function isInDungeon(): boolean
+	for _, descendant in Workspace:GetDescendants() do
+		if descendant:GetAttribute(ArenaAttribute) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function invokeRemote(remoteName: string, ...): (boolean, any)
+	if not canStartRaid or not PartyRemote[remoteName] then
+		setStatus("Raid configuration is unavailable in this place.", 3.5)
+		return false, nil
+	end
+	local args = { ... }
+	local success, result = pcall(function()
+		return Remotes.Get(PartyRemote.Namespace, PartyRemote[remoteName]):Invoke(table.unpack(args))
+	end)
+
+	print("[QuickStart]", remoteName, "-> success:", success, "result:", result)
+
+	if success and type(result) == "table" and result.Success then
+		return true, result
+	end
+
+	local message = "Something went wrong, try again!"
+	if success and type(result) == "table" and type(result.Message) == "string" then
+		message = result.Message
+	end
+	setStatus(message, 2.5)
+	return false, nil
+end
+
+local START_DELAY_SECONDS = 3
+
+local function getModeLock(raidName: string, modeName: string, data: any): any
+	if RunService:IsStudio() and workspace:GetAttribute("RaidModesOpen") then
+		return nil
+	end
+	return RaidModes.Locked(data, modeName)
+end
+
+local function startRaid(raidName: string, modeName: string)
+	if not canStartRaid then
+		setStatus("Raid configuration is unavailable in this place.", 3.5)
+		return
+	end
+
+	-- Don't fire the start flow while already inside a dungeon place.
+	if isInDungeon() then
+		setStatus("Already inside a dungeon or raid!", 2.5)
+		return
+	end
+
+	-- Don't fire the start flow while a dungeon start is already pending.
+	if raidStartPending then
+		setStatus(Texts.Starting or "Entering the Raid...", 2.5)
+		return
+	end
+
+	-- Match the raid menu's mode locks and party name format.
+	local raid = RaidMenuConfig.Get(raidName)
+	if not raid then
+		setStatus("Raid not found!", 2.5)
+		return
+	end
+	local data = if raid.SaveKey then fetchData(raid.SaveKey) else nil
+	local lock = getModeLock(raidName, modeName, data)
+	if lock then
+		setStatus(RaidMenuConfig.LockText(lock, modeName), 3.5)
+		return
+	end
+
+	-- Build and submit the team before opening the raid, as the raid menu does.
+	local ok: boolean
+
+	-- Unit IDs are the same values used by the game's Equip Best flow.
+	local team, reason = getTeamToUse()
+	print("[QuickStart] team built:", #team, "units, reason:", reason)
+	if #team == 0 then
+		local message = "Testing!"
+		if reason == "inventory" then
+			message = "Player data still loading - try again in a moment!"
+		elseif reason == "inventory-empty" then
+			message = "No units in inventory!"
+		elseif reason == "no-characters" then
+			message = "No character units in inventory!"
+		elseif reason == "no-eligible" then
+			message = "No Cosmic+ raid-eligible units - open stronger packs!"
+		end
+		setStatus(message, 3.5)
+		return
+	end
+
+	ok = invokeRemote("SetTeam", table.clone(team))
+	if not ok then
+		return
+	end
+
+	ok = invokeRemote("Open", RaidModes.Party(raid.Name, modeName))
+	if not ok then
+		return
+	end
+
+	-- Start the raid. The delayed start can be cancelled (token)
+	-- if the player toggles auto-start back off.
+	local token = {}
+	delayedStartToken = token
+	setStatus("Starting in " .. START_DELAY_SECONDS .. "s...", 2.5)
+	task.delay(START_DELAY_SECONDS, function()
+		if delayedStartToken ~= token then
+			return -- cancelled
+		end
+		delayedStartToken = nil
+		invokeRemote("Start")
+	end)
+end
+
+-- Cancels a pending delayed start (auto-start toggled back off).
+local function cancelDelayedStart()
+	delayedStartToken = nil
+end
+
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local selectedRaid: string? = nil
+local selectedMode: string = RaidModes.List[1].Name
+local autoStart = false
+
+local card = ctx.makeCard(tab.right, nil, "Auto Raid")
+
+local raidDropdown, modeDropdown
+local modeLocks = {}
+
+local function rebuildModes()
+	local raid = if selectedRaid then RaidMenuConfig.Get(selectedRaid) else nil
+	local data = if raid and raid.SaveKey then PlayerData.Get(raid.SaveKey) else nil
+	local options = {}
+	table.clear(modeLocks)
+	for _, mode in ipairs(RaidModes.List) do
+		local lock = if raid then getModeLock(raid.Name, mode.Name, data) else nil
+		modeLocks[mode.Name] = lock
+		table.insert(options, {key = mode.Name, label = mode.Name .. (if lock then " (Locked)" else "")})
+	end
+	modeDropdown.SetOptions(options)
+	modeDropdown.SetValue(selectedMode)
+end
+
+local function rebuildList()
+	raidDropdown.SetOptions(getRaidNames())
+	raidDropdown.SetValue(selectedRaid)
+end
+
+raidDropdown = ctx.makeDropdown(card, 1, {
+	label = "Raid",
+	placeholder = if RaidMenuConfig then "Select a raid..." else "Raid config unavailable",
+	onSelect = function(name)
+		selectedRaid = name
+		selectedMode = RaidModes.List[1].Name
+		modeDropdown.SetValue(selectedMode)
+		local raid = RaidMenuConfig.Get(name)
+		if raid and raid.SaveKey then
+			task.spawn(fetchData, raid.SaveKey)
+		end
+		-- Selection only picks the dungeon; the lobby is created when
+		-- the auto-start toggle is turned on.
+	end,
+})
+
+modeDropdown = ctx.makeDropdown(card, 2, {
+	label = "Difficulty",
+	onSelect = function(modeName)
+		local lock = modeLocks[modeName]
+		if lock then
+			setStatus(RaidMenuConfig.LockText(lock, modeName), 3.5)
+			task.defer(modeDropdown.Open) -- a locked pick leaves the list open
+			return
+		end
+		selectedMode = modeName
+	end,
+	-- The library marks the clicked row; put the real selection back.
+	onChange = function()
+		modeDropdown.SetValue(selectedMode)
+	end,
+})
+
+-- Rebuild each list every time it opens, as the original panel did.
+local openRaidList, openModeList = raidDropdown.Open, modeDropdown.Open
+
+raidDropdown.Open = function()
+	if not RaidMenuConfig then
+		setStatus("Raid configuration is unavailable in this place.", 3.5)
+		return
+	end
+	rebuildList()
+	openRaidList()
+end
+
+modeDropdown.Open = function()
+	if not selectedRaid then
+		setStatus("Select a raid first!", 2.5)
+		return
+	end
+	rebuildModes()
+	openModeList()
+end
+
+rebuildList()
+rebuildModes()
+
+ctx.State.Features.AutoRaidStart = false
+ctx.State.Features.AutoRaidSkip = false
+ctx.State.Features.AutoRaidReady = false
+ctx.makeToggle(card, 3, "Auto Start", "AutoRaidStart")
+ctx.makeToggle(card, 4, "Auto Skip", "AutoRaidSkip")
+ctx.makeToggle(card, 5, "Auto Ready", "AutoRaidReady")
+
+ctx.FeatureHandlers.AutoRaidStart = function(enabled)
+	autoStart = enabled
+
+	if not autoStart then
+		cancelDelayedStart()
+		setStatus("Auto Start is off.")
+		return
+	end
+
+	if not canStartRaid then
+		setStatus("Auto Start is on. Raid configuration is unavailable.")
+		return
+	end
+
+	if selectedRaid == nil then
+		setStatus("Select a raid first.")
+		autoStart = false
+		ctx.State.Features.AutoRaidStart = false
+		ctx.notify()
+		return
+	end
+	-- Spawned so the toggle redraws without waiting for the server.
+	task.spawn(startRaid, selectedRaid :: string, selectedMode)
+end
+
+-- Auto Skip calls the existing reel handler while enabled.
+local autoSkip = false
+local skipRun = 0
+local reelHandler: any = nil
+
+ctx.FeatureHandlers.AutoRaidSkip = function(enabled)
+	autoSkip = enabled
+	skipRun += 1
+	local run = skipRun
+	setStatus(if autoSkip then "Auto Skip is on." else "Auto Skip is off.")
+
+	if not autoSkip then
+		return
+	end
+
+	task.spawn(function()
+		while autoSkip and skipRun == run and ctx.gui.Parent do
+			if not reelHandler then
+				local node: Instance? = LocalPlayer:FindFirstChild("PlayerScripts")
+				for _, name in ipairs({"Client", "Controllers", "RaidChests", "Reel"}) do
+					if not node then
+						break
+					end
+					node = node:FindFirstChild(name)
+				end
+				if node and node:IsA("ModuleScript") then
+					local ok, result = pcall(require, node)
+					if ok and type(result) == "table" and type(result.Skip) == "function" then
+						reelHandler = result
+					end
+				end
+			end
+
+			if reelHandler and autoSkip and skipRun == run then
+				local ok = pcall(reelHandler.Skip)
+				if not ok then
+					reelHandler = nil
+					setStatus("Raid reel skip failed.")
+				end
+				task.wait(0.2)
+			else
+				if autoSkip and skipRun == run then
+					setStatus("Waiting for the raid reel handler.")
+				end
+				task.wait(1)
+			end
+		end
+	end)
+end
+
+-- Auto Ready follows the results screen, including defeat results.
+local autoReady = false
+local readyRun = 0
+local scheduledGui: Instance? = nil
+local completedGui: Instance? = nil
+
+local function scheduleReady(resultGui: Instance)
+	if not autoReady or resultGui.Name ~= "RaidEnd" or resultGui == scheduledGui or resultGui == completedGui then
+		return
+	end
+	scheduledGui = resultGui
+	local run = readyRun
+	task.spawn(function()
+		local deadline = os.clock() + 15
+		local replay: GuiButton? = nil
+		while autoReady and readyRun == run and resultGui.Parent == PlayerGui and os.clock() < deadline do
+			local button = resultGui:FindFirstChild("Replay", true)
+			if button and button:IsA("GuiButton") then
+				replay = button
+				break
+			end
+			task.wait(0.1)
+		end
+		if not replay then
+			if scheduledGui == resultGui then
+				scheduledGui = nil
+			end
+			return
+		end
+
+		local manuallyVoted = false
+		local connection = replay.Activated:Connect(function()
+			manuallyVoted = true
+		end)
+		-- RaidEnd enables Replay after its results animation.
+		task.wait(6)
+		connection:Disconnect()
+		if not autoReady or readyRun ~= run or resultGui.Parent ~= PlayerGui or manuallyVoted then
+			if manuallyVoted then
+				completedGui = resultGui
+			end
+			return
+		end
+
+		local remote: any = (TowerConfig :: any).Remote
+		if type(remote) ~= "table" or type(remote.Namespace) ~= "string" or type(remote.Replay) ~= "string" then
+			setStatus("Raid replay configuration is unavailable.")
+			return
+		end
+		completedGui = resultGui
+		local sent = pcall(function()
+			Remotes.Get(remote.Namespace, remote.Replay):Fire()
+		end)
+		setStatus(if sent then "Replay requested." else "Could not request replay.")
+	end)
+end
+
+PlayerGui.ChildAdded:Connect(scheduleReady)
+
+ctx.FeatureHandlers.AutoRaidReady = function(enabled)
+	autoReady = enabled
+	readyRun += 1
+	scheduledGui = nil
+	setStatus(if autoReady then "Auto Ready is on." else "Auto Ready is off.")
+	if autoReady then
+		local resultGui = PlayerGui:FindFirstChild("RaidEnd")
+		if resultGui then
+			scheduleReady(resultGui)
+		end
+	end
+end
+
+-- Saved configs keep the chosen raid and difficulty alongside the toggles.
+ctx.ConfigAdapters.autoRaid = {
+	get = function()
+		return {raid = selectedRaid, mode = selectedMode}
+	end,
+	set = function(data)
+		if type(data) ~= "table" or not RaidMenuConfig or not data.raid or not RaidMenuConfig.Get(data.raid) then
+			return
+		end
+		selectedRaid = data.raid
+		for _, mode in ipairs(RaidModes.List) do
+			if mode.Name == data.mode then
+				selectedMode = data.mode
+			end
+		end
+		raidDropdown.SetValue(selectedRaid)
+		modeDropdown.SetValue(selectedMode)
+	end,
+}
+
+if canStartRaid and type(PartyRemote.Started) == "string" then
+	Remotes.Get(PartyRemote.Namespace, PartyRemote.Started):Connect(function()
+		raidStartPending = true
+		task.delay(TELEPORT_GRACE_SECONDS, function()
+			raidStartPending = false
+		end)
+	end)
+end
+end)
+if not raidOk then
+	warn("[RayHub] Auto Raid could not load: " .. tostring(raidError))
 end
 
 end
