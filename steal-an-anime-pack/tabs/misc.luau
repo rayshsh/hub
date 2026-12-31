@@ -1,7 +1,7 @@
 return function(ctx)
 	local env = (getgenv and getgenv()) or _G
 	local localTest = env.RayHubLocalTest == true
-	local loaderUrl = "https://raw.githubusercontent.com/rayshsh/hub/refs/heads/main/hub/steal-an-anime-pack/loader.luau"
+	local loaderUrl = "https://raw.githubusercontent.com/rayshsh/refs/heads/main/hub/steal-an-anime-pack/loader.luau"
 	local queued = false
 	local teleportService = game:GetService("TeleportService")
 	local teleportBusy = false

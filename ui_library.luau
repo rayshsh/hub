@@ -556,7 +556,7 @@ local function createDropdownBuilder(deps)
 			local useBelow = below >= desired or (above < desired and below >= above)
 			local available = useBelow and below or above
 			local height = math.min(desired, available)
-			if height < listTop + 30 then return false end
+			if height < listTop + math.min(contentHeight, 12) then return false end
 			local y = useBelow and (anchor.Y + trigger.AbsoluteSize.Y + 4) or (anchor.Y - height - 4)
 			local x = math.clamp(anchor.X, 0, math.max(0, viewport.X - width))
 			popup.Position, popup.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(width, height)
