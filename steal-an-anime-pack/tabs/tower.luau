@@ -105,39 +105,41 @@ end
 
 -- RayHub controls and inline loot feed
 local tab = ctx.addTab(2, "Tower")
-local card = ctx.makeCard(tab.left, nil, "Auto Dungeon")
-local divider = ctx.create("Frame", {
-	LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Parent = card,
-})
-local function dividerLine(position)
-	ctx.create("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = position, Size = UDim2.new(0.5, -28, 0, 1),
-		BorderSizePixel = 0, BackgroundColor3 = ctx.THEME.stroke, BackgroundTransparency = 0.35, Parent = divider,
-	})
-end
-dividerLine(UDim2.new(0, 0, 0.5, 0))
-dividerLine(UDim2.new(0.5, 28, 0.5, 0))
-ctx.create("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(50, 18),
-	BackgroundTransparency = 1, Text = "LOOT", Font = Enum.Font.GothamBold, TextSize = 14,
-	TextColor3 = ctx.THEME.subtext, Parent = divider,
-})
+local card = ctx.makeCard(tab.left, "dungeon", "Auto Dungeon")
+ctx.makeDivider(card, 2, "LOOT")
 local panel = ctx.create("Frame", {
 	LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
 	BackgroundTransparency = 1, Visible = false, Parent = card,
 }, {ctx.vlist(4)})
 local list = ctx.create("ScrollingFrame", {
-	LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 220), BackgroundTransparency = 1,
+	LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
 	BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel,
+	AutomaticCanvasSize = Enum.AutomaticSize.None, Parent = panel,
 })
 local entriesLabel = ctx.create("TextLabel", {
-	Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+	Size = UDim2.new(1, -6, 0, 0),
 	BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11,
 	TextColor3 = ctx.THEME.text, TextXAlignment = Enum.TextXAlignment.Left,
 	TextYAlignment = Enum.TextYAlignment.Top, RichText = false, TextWrapped = true,
 	Text = "", Parent = list,
 })
+local textService = game:GetService("TextService")
+local lastListWidth
+local function resizeLootList()
+	local width = list.AbsoluteSize.X
+	if width <= 6 then return end
+	lastListWidth = width
+	local bounds = textService:GetTextSize(entriesLabel.Text, entriesLabel.TextSize, entriesLabel.Font, Vector2.new(width - 6, 10000))
+	local contentHeight = math.ceil(bounds.Y)
+	entriesLabel.Size = UDim2.new(1, -6, 0, contentHeight)
+	list.CanvasSize = UDim2.fromOffset(0, contentHeight)
+	list.Size = UDim2.new(1, 0, 0, math.min(220, contentHeight))
+end
+table.insert(ctx.connections, entriesLabel:GetPropertyChangedSignal("Text"):Connect(resizeLootList))
+table.insert(ctx.connections, list:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	if list.AbsoluteSize.X ~= lastListWidth then resizeLootList() end
+end))
+resizeLootList()
 
 local function trackConnection(signal, callback)
 	local connection = signal:Connect(function(...)
@@ -1208,7 +1210,7 @@ local selectedRaid: string? = nil
 local selectedMode: string = RaidModes.List[1].Name
 local autoStart = false
 
-local card = ctx.makeCard(tab.right, nil, "Auto Raid")
+	local card = ctx.makeCard(tab.right, "raid", "Auto Raid")
 
 local raidDropdown, modeDropdown
 local modeLocks = {}

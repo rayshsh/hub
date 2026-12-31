@@ -191,7 +191,7 @@ end
 	ctx.FeatureHandlers.AutoReconnect = setAutoReconnect
 	ctx.FeatureHandlers.AntiAfk = setAntiAfk
 	local tab = ctx.addTab(4, "Miscellaneous")
-	local card = ctx.makeCard(tab.left, nil, "Miscellaneous")
+	local card = ctx.makeCard(tab.left, "session", "Session")
 	ctx.makeToggle(card, 1, "Anti AFK", "AntiAfk")
 	ctx.makeToggle(card, 2, "Auto Reconnect", "AutoReconnect")
 	ctx.makeToggle(card, 3, "Auto Execute", "AutoExecute")

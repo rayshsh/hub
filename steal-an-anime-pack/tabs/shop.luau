@@ -515,7 +515,7 @@ end
 
 -- RayHub controls
 local tab = ctx.addTab(1, "Shop")
-local controls = ctx.makeCard(tab.left, nil, "Limited Units Shop")
+local controls = ctx.makeCard(tab.left, "shop", "Limited Units Shop")
 local allUnits = getAllUnits()
 if #allUnits == 0 then
 	table.insert(allUnits, "(no units available)")
@@ -585,18 +585,12 @@ if ctx.State.Features[featureName] == nil then ctx.State.Features[featureName] =
 ctx.FeatureHandlers[featureName] = setAutoBuy
 ctx.makeToggle(controls, 3, "Auto Buy", featureName)
 
-local statusLabel = ctx.makeLine(controls, 4, 12, ctx.THEME.subtext)
-statusLabel.Text = "Auto Buy is disabled."
+local statusText = "Auto Buy is disabled."
 local function setStatus(text)
-	statusLabel.Text = text
+	statusText = text
 end
 
-ctx.create("Frame", {
-	LayoutOrder = 5, Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0,
-	BackgroundColor3 = ctx.THEME.stroke, BackgroundTransparency = 0.35, Parent = controls,
-})
-local stockHeader = ctx.makeLine(controls, 6, 12, ctx.THEME.text, Enum.Font.GothamBold)
-stockHeader.Text = "Current Shop Stock"
+ctx.makeDivider(controls, 5, "Current Shop Stock")
 local stockLabel = ctx.makeLine(controls, 7, 12, ctx.THEME.text)
 stockLabel.Text = "Loading..."
 local currencyRow = ctx.create("Frame", {

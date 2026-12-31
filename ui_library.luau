@@ -84,41 +84,17 @@ end
 local function createButtonBuilder(theme, connections)
 	local buttonCaptions = setmetatable({}, {__mode = "k"})
 	local buttonVisuals = setmetatable({}, {__mode = "k"})
-	local pressed = {}
-	local tweenService = game:GetService("TweenService")
-	local inputService = game:GetService("UserInputService")
-	local tweenInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	table.insert(connections, inputService.InputEnded:Connect(function(input)
-		for button, state in pairs(pressed) do
-			if input == state.input or (input.UserInputType == Enum.UserInputType.MouseButton1 and state.input.UserInputType == Enum.UserInputType.MouseButton1) then
-				pressed[button] = nil
-				state.update()
-			end
-		end
-	end))
-	local function bindButtonScale(button, visual, caption)
-		local hovering, visualTween, textTween = false, nil, nil
-		local function update()
-			local target = pressed[button] and 0.97 or (hovering and 1.03 or 1)
-			if visualTween then visualTween:Cancel() end
-			if textTween then textTween:Cancel() end
-			visualTween = tweenService:Create(visual, tweenInfo, {Size = UDim2.fromScale(target, target)})
-			textTween = tweenService:Create(caption, tweenInfo, {TextSize = button.TextSize * target})
-			visualTween:Play()
-			textTween:Play()
-		end
-		button.MouseEnter:Connect(function() hovering = true; update() end)
-		button.MouseLeave:Connect(function() hovering = false; update() end)
-		button.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				pressed[button] = {input = input, update = update}
-				update()
-			end
+	local function bindHoverShade(button, surface)
+		local baseColor
+		button.MouseEnter:Connect(function()
+			baseColor = surface.BackgroundColor3
+			surface.BackgroundColor3 = baseColor:Lerp(Color3.new(1, 1, 1), 0.12)
 		end)
-		button.Destroying:Connect(function()
-			pressed[button] = nil
-			if visualTween then visualTween:Cancel() end
-			if textTween then textTween:Cancel() end
+		button.MouseLeave:Connect(function()
+			if baseColor then
+				surface.BackgroundColor3 = baseColor
+				baseColor = nil
+			end
 		end)
 	end
 	local function makeButton(props, children, decorated, animate)
@@ -140,13 +116,13 @@ local function createButtonBuilder(theme, connections)
 				Visible = buttonProps.Visible ~= false, BackgroundTransparency = 1, BorderSizePixel = 0,
 				Parent = buttonProps.Parent,
 			})
-			-- The layout surface stays fixed while the centered visual scales.
+			-- Keep the visual centered within the layout surface.
 			local visual = create("Frame", {
 				Name = "ButtonVisual", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromScale(1, 1), BackgroundColor3 = buttonProps.BackgroundColor3,
 				BackgroundTransparency = buttonProps.BackgroundTransparency or 0, BorderSizePixel = 0,
 				ZIndex = surface.ZIndex, Parent = surface,
-			}, {corner(8), stroke(theme.stroke)})
+			}, {corner(8)})
 			local caption = create("TextLabel", {
 				Size = UDim2.new(1, 0, 1, -2), Position = UDim2.fromOffset(0, 1),
 				BackgroundTransparency = 1, Text = buttonProps.Text or "", Font = buttonProps.Font,
@@ -162,7 +138,7 @@ local function createButtonBuilder(theme, connections)
 			local button = create("TextButton", buttonProps)
 			buttonCaptions[button] = caption
 			buttonVisuals[button] = visual
-			if animate ~= false then bindButtonScale(button, visual, caption) end
+			bindHoverShade(button, visual)
 			for _, property in ipairs({"Text", "Font", "TextSize", "TextColor3", "TextXAlignment", "TextYAlignment", "TextTruncate"}) do
 				button:GetPropertyChangedSignal(property):Connect(function() caption[property] = button[property] end)
 			end
@@ -172,11 +148,12 @@ local function createButtonBuilder(theme, connections)
 		local buttonChildren = {}
 		if decorated ~= false then
 			table.insert(buttonChildren, corner(8))
-			table.insert(buttonChildren, stroke(theme.stroke))
 			table.insert(buttonChildren, pad(0, 1, 0, 1))
 		end
 		for _, child in ipairs(children or {}) do table.insert(buttonChildren, child) end
-		return create("TextButton", buttonProps, buttonChildren)
+		local button = create("TextButton", buttonProps, buttonChildren)
+		if buttonProps.BackgroundTransparency ~= 1 then bindHoverShade(button, button) end
+		return button
 	end
 
 	return makeButton, buttonCaptions, buttonVisuals
@@ -193,24 +170,25 @@ local function createModalBuilder(deps)
 		})
 		local panel = create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.new(0.8, 0, 0, 148), BackgroundColor3 = theme.card, BorderSizePixel = 0,
+			Size = UDim2.new(0.8, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundColor3 = theme.card, BorderSizePixel = 0,
 			ZIndex = 201, Parent = overlay,
-		}, {corner(12), stroke(theme.stroke), pad(12, 10, 12, 10), vlist(8)})
-		create("UISizeConstraint", {MinSize = Vector2.new(260, 148), MaxSize = Vector2.new(360, 148), Parent = panel})
+		}, {corner(12), stroke(theme.stroke), pad(12, 10, 12, 10), vlist(6)})
+		create("UISizeConstraint", {MinSize = Vector2.new(260, 0), MaxSize = Vector2.new(360, 10000), Parent = panel})
 		local title = create("TextLabel", {
 			LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1,
 			Text = "Confirm", Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = theme.text,
 			TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 202, Parent = panel,
 		})
 		local message = create("TextLabel", {
-			LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1,
+			LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
 			Text = "Are you sure?", Font = Enum.Font.Gotham, TextSize = 12,
 			TextColor3 = theme.body, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 202, Parent = panel,
 		})
 		local row = create("Frame", {LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, ZIndex = 202, Parent = panel})
-		local confirm = makeButton({Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0.5, -4, 1, 0), Text = "Confirm", ZIndex = 203, Parent = row})
-		local cancel = makeButton({Position = UDim2.new(0.5, 4, 0, 0), Size = UDim2.new(0.5, -4, 1, 0), Text = "Cancel", ZIndex = 203, Parent = row})
+		local confirm = makeButton({Position = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0.5, -3, 1, 0), Text = "Confirm", ZIndex = 203, Parent = row})
+		local cancel = makeButton({Position = UDim2.new(0.5, 3, 0, 0), Size = UDim2.new(0.5, -3, 1, 0), Text = "Cancel", ZIndex = 203, Parent = row})
 		local onConfirm, onCancel
 		local modal = {}
 		function modal.Hide() overlay.Visible = false; onConfirm, onCancel = nil, nil end
@@ -238,18 +216,59 @@ local function createModalBuilder(deps)
 end
 
 -- Each control builder owns its visuals and behavior. Dependencies are scoped per UI instance.
+-- Lucide sprite coordinates from latte-soft/lucide-roblox (see LUCIDE-LICENSE.md).
+local CARD_ICONS = {
+	folder = {16898613353, 404, 967},
+	shop = {16898613777, 869, 257},
+	dungeon = {16898613777, 967, 759},
+	raid = {16898613777, 869, 0},
+	webhook = {16898612819, 820, 257},
+	misc = {16898613777, 820, 355},
+	session = {16898613613, 404, 820},
+	menu = {16898613613, 49, 820},
+	settings = {16898613777, 771, 257},
+	castle = {16898612819, 453, 869},
+	wrench = {16898613869, 820, 906},
+}
+
+local function drawCardIcon(tile, name, theme)
+	local icon = CARD_ICONS[name]
+	if not icon then return false end
+	return create("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1,
+		Image = "rbxassetid://" .. tostring(icon[1]), ImageRectSize = Vector2.new(48, 48),
+		ImageRectOffset = Vector2.new(icon[2], icon[3]), ImageColor3 = theme.accent,
+		Parent = tile,
+	})
+end
+
+local TAB_ICONS = {
+	Shop = "shop", Tower = "castle", Webhook = "webhook",
+	Miscellaneous = "wrench", Settings = "settings",
+}
+
 local function createCardBuilder(deps)
 	local create, theme = deps.create, deps.theme
 	local corner, pad, vlist, stroke = deps.corner, deps.pad, deps.vlist, deps.stroke
 	local makeButton, closeDropdowns = deps.makeButton, deps.closeDropdowns
+	local tweenService = game:GetService("TweenService")
+	local collapseTweenInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	local function makeCard(parent, buildIcon, title, order)
 		local card = create("Frame", {
 			LayoutOrder = order or 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundColor3 = theme.card, BorderSizePixel = 0, Parent = parent,
-		}, {corner(10), stroke(theme.stroke), pad(10, 8, 10, 10), vlist(8)})
-		local header = makeButton({LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = card}, nil, false)
+		}, {corner(10), pad(10, 8, 10, 10), vlist(8)})
+		local header = create("Frame", {
+			LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 26),
+			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = card,
+		})
 		local tile = create("Frame", {Size = UDim2.fromOffset(26, 26), BackgroundColor3 = theme.accentDim, BorderSizePixel = 0, Parent = header}, {corner(8)})
-		if buildIcon then buildIcon(tile) end
+		if type(buildIcon) == "function" then
+			buildIcon(tile)
+		elseif type(buildIcon) == "string" then
+			drawCardIcon(tile, buildIcon, theme)
+		end
 		create("TextLabel", {Size = UDim2.new(1, -62, 1, 0), Position = UDim2.fromOffset(36, 0), BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = theme.text, TextXAlignment = Enum.TextXAlignment.Left, Parent = header})
 		local arrow = create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -10, 0.5, 0),
@@ -263,15 +282,73 @@ local function createCardBuilder(deps)
 				BorderSizePixel = 0, Parent = arrow,
 			})
 		end
-		local body = create("Frame", {LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = true, Parent = card}, {vlist(4)})
-		header.Activated:Connect(function()
+		local clip = create("Frame", {
+			LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
+			ClipsDescendants = true, Parent = card,
+		})
+		local body = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1, Parent = clip,
+		}, {vlist(4)})
+		local open, heightTween, arrowTween = true, nil, nil
+		local function fitBody()
+			if open and not heightTween then
+				clip.Size = UDim2.new(1, 0, 0, math.ceil(body.AbsoluteSize.Y))
+			end
+		end
+		body:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBody)
+		task.defer(fitBody)
+		local headerButton = create("TextButton", {
+			Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
+			AutoButtonColor = false, BorderSizePixel = 0, Parent = header,
+		})
+		headerButton.Activated:Connect(function()
 			closeDropdowns()
-			body.Visible = not body.Visible
-			arrow.Rotation = body.Visible and 180 or -90
+			open = not open
+			if heightTween then heightTween:Cancel() end
+			if arrowTween then arrowTween:Cancel() end
+			clip.Visible = true
+			local tween = tweenService:Create(clip, collapseTweenInfo, {
+				Size = UDim2.new(1, 0, 0, open and math.ceil(body.AbsoluteSize.Y) or 0),
+			})
+			heightTween = tween
+			tween.Completed:Once(function(state)
+				if heightTween ~= tween or state ~= Enum.PlaybackState.Completed then return end
+				heightTween = nil
+				clip.Visible = open
+				fitBody()
+			end)
+			arrowTween = tweenService:Create(arrow, collapseTweenInfo, {Rotation = open and 180 or -90})
+			tween:Play()
+			arrowTween:Play()
 		end)
 		return body
 	end
 	return makeCard
+end
+
+local function createDividerBuilder(theme)
+	local textService = game:GetService("TextService")
+	return function(parent, order, text)
+		local divider = create("Frame", {
+			LayoutOrder = order, Size = UDim2.new(1, 0, 0, 18),
+			BackgroundTransparency = 1, Parent = parent,
+		})
+		local width = math.ceil(textService:GetTextSize(text, 11, Enum.Font.GothamMedium, Vector2.new(10000, 18)).X)
+		create("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(width + 4, 18), BackgroundTransparency = 1,
+			Text = text, Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = theme.subtext, Parent = divider,
+		})
+		for _, side in ipairs({0, 1}) do
+			create("Frame", {
+				AnchorPoint = Vector2.new(side, 0.5), Position = UDim2.new(side, 0, 0.5, 0),
+				Size = UDim2.new(0.5, -(width / 2 + 8), 0, 1),
+				BackgroundColor3 = theme.stroke, BorderSizePixel = 0, Parent = divider,
+			})
+		end
+		return divider
+	end
 end
 
 local function createLineBuilder(deps)
@@ -289,6 +366,7 @@ local function createInputBuilder(deps)
 		local row = create("Frame", {LayoutOrder = order, Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Parent = parent})
 		create("TextLabel", {Size = UDim2.new(0, 140, 1, 0), BackgroundTransparency = 1, Text = labelText, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = theme.text, TextXAlignment = Enum.TextXAlignment.Left, Parent = row})
 		local input = create("TextBox", {Position = UDim2.new(0, 150, 0, 0), Size = UDim2.new(1, -150, 1, 0), BackgroundColor3 = theme.field, BorderSizePixel = 0, ClipsDescendants = true, Text = initialText or "", PlaceholderText = placeholder or "", PlaceholderColor3 = theme.subtext, TextColor3 = theme.text, Font = Enum.Font.GothamMedium, TextSize = 12, ClearTextOnFocus = false, Parent = row}, {corner(8), pad(8, 0, 8, 0)})
+		input.TextXAlignment = Enum.TextXAlignment.Left
 		input.FocusLost:Connect(function() markConfigDirty() end)
 		return input
 	end
@@ -299,6 +377,8 @@ local function createBooleanBuilder(deps, checkbox)
 	local create, theme, pill, corner = deps.create, deps.theme, deps.pill, deps.corner
 	local makeButton, SetFeature, GetFeature = deps.makeButton, deps.SetFeature, deps.GetFeature
 	local refreshers = deps.refreshers
+	local tweenService = game:GetService("TweenService")
+	local tweenInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	local function makeToggle(parent, order, labelText, featureName)
 		local row = create("Frame", {LayoutOrder = order, Size = UDim2.new(1, 0, 0, 22), AutomaticSize = Enum.AutomaticSize.None, BackgroundTransparency = 1, BorderSizePixel = 0, Parent = parent})
 		create("TextLabel", {Size = UDim2.new(1, -46, 1, 0), BackgroundTransparency = 1, Text = labelText, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = theme.text, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Parent = row})
@@ -311,17 +391,33 @@ local function createBooleanBuilder(deps, checkbox)
 		end
 		local hitArea = makeButton({Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = row}, nil, false)
 		hitArea.Activated:Connect(function() SetFeature(featureName, not GetFeature(featureName)) end)
-		local last
+		local last, trackTween, knobTween
 		table.insert(refreshers, function()
 			local enabled = GetFeature(featureName) == true
 			if enabled == last then return end
+			local animate = last ~= nil
 			last = enabled
-			track.BackgroundColor3 = enabled and theme.accent or theme.off
+			if trackTween then trackTween:Cancel() end
+			if knobTween then knobTween:Cancel() end
+			local trackGoal = {BackgroundColor3 = enabled and theme.accent or theme.off}
+			local knobGoal
 			if checkbox then
-				knob.Visible = enabled
+				knob.Visible = true
+				knobGoal = {TextTransparency = enabled and 0 or 1}
 			else
-				knob.Position = enabled and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3)
-				knob.BackgroundColor3 = enabled and theme.knobOn or theme.knobOff
+				knobGoal = {
+					Position = enabled and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3),
+					BackgroundColor3 = enabled and theme.knobOn or theme.knobOff,
+				}
+			end
+			if animate then
+				trackTween = tweenService:Create(track, tweenInfo, trackGoal)
+				knobTween = tweenService:Create(knob, tweenInfo, knobGoal)
+				trackTween:Play()
+				knobTween:Play()
+			else
+				for property, value in pairs(trackGoal) do track[property] = value end
+				for property, value in pairs(knobGoal) do knob[property] = value end
 			end
 		end)
 	end
@@ -330,6 +426,8 @@ end
 
 local function createDropdownBuilder(deps)
 	local create, theme, corner, stroke = deps.create, deps.theme, deps.corner, deps.stroke
+	local tweenService = game:GetService("TweenService")
+	local tweenInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	local pad, vlist = deps.pad, deps.vlist
 	local makeButton, buttonCaptions = deps.makeButton, deps.buttonCaptions
 	local gui, catcher, popupState = deps.gui, deps.catcher, deps.popupState
@@ -346,7 +444,8 @@ local function createDropdownBuilder(deps)
 		local triggerCaption = buttonCaptions[trigger]
 		triggerCaption.Position = UDim2.fromOffset(triggerPadding, 1)
 		triggerCaption.Size = UDim2.new(1, -2 * triggerPadding, 1, -2)
-		local popup = create("Frame", {Visible = false, ZIndex = 20, ClipsDescendants = true, BackgroundColor3 = theme.popup, BorderSizePixel = 0, Parent = gui}, {corner(8), stroke(theme.stroke)})
+		local popup = create("CanvasGroup", {Visible = false, GroupTransparency = 1, ZIndex = 20, ClipsDescendants = true, BackgroundColor3 = theme.popup, BorderSizePixel = 0, Parent = gui}, {corner(8)})
+		local popupFade
 		local searchBox, actionsHeight = nil, 0
 		if searchable then
 			searchBox = create("TextBox", {Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 0, 24), BackgroundColor3 = theme.field, BorderSizePixel = 0, Text = "", PlaceholderText = "Search...", PlaceholderColor3 = theme.subtext, TextColor3 = theme.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 21, Parent = popup}, {corner(6), pad(8, 0, 8, 0)})
@@ -363,6 +462,10 @@ local function createDropdownBuilder(deps)
 		local dd = {options = {}, byKey = {}, selected = {}, value = nil, isOpen = false}
 		local optionWidth
 		local textService = game:GetService("TextService")
+		local function optionHeight(text, width)
+			local bounds = textService:GetTextSize(text, 12, Enum.Font.GothamMedium, Vector2.new(math.max(1, width - 24), 10000))
+			return math.max(1, math.ceil(bounds.Y)) + 12
+		end
 		local function fitLabels(labels)
 			local full = table.concat(labels, ", ")
 			local width = wrap.AbsoluteSize.X - 2 * triggerPadding
@@ -442,8 +545,14 @@ local function createDropdownBuilder(deps)
 			if width <= 0 then return false end
 			local below = viewport.Y - 8 - (anchor.Y + trigger.AbsoluteSize.Y + 4)
 			local above = anchor.Y - 4 - 8
-			local count = math.max(#dd.options, 1)
-			local desired = listTop + math.min(count * 30, config.maxHeight or 130)
+			local contentHeight = 0
+			for _, item in ipairs(dd.items or {}) do
+				local height = optionHeight(item.option.label, width)
+				item.button.Size = UDim2.fromOffset(width, height)
+				contentHeight = contentHeight + height
+			end
+			if contentHeight == 0 then contentHeight = 26 end
+			local desired = listTop + math.min(contentHeight, config.maxHeight or 130)
 			local useBelow = below >= desired or (above < desired and below >= above)
 			local available = useBelow and below or above
 			local height = math.min(desired, available)
@@ -453,22 +562,28 @@ local function createDropdownBuilder(deps)
 			popup.Position, popup.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(width, height)
 			list.Size = UDim2.fromOffset(width, height - listTop)
 			emptyLabel.Size = UDim2.fromOffset(width, 26)
-			if optionWidth ~= width then
-				optionWidth = width
-				for _, item in ipairs(dd.items or {}) do item.button.Size = UDim2.fromOffset(width, 30) end
-			end
+			optionWidth = width
 			return true
 		end
 		function dd.Open()
 			closeDropdowns()
 			if not positionPopup() then return end
+			if popupFade then popupFade:Cancel() end
 			popupState.current, dd.isOpen, popup.Visible = dd, true, true
 			catcher.Visible = true
+			popupFade = tweenService:Create(popup, tweenInfo, {GroupTransparency = 0})
+			popupFade:Play()
 			filterItems()
 		end
 		function dd.Close()
-			dd.isOpen, popup.Visible = false, false
+			dd.isOpen = false
 			if popupState.current == dd then popupState.current = nil; catcher.Visible = false end
+			if popupFade then popupFade:Cancel() end
+			popupFade = tweenService:Create(popup, tweenInfo, {GroupTransparency = 1})
+			popupFade.Completed:Once(function(state)
+				if state == Enum.PlaybackState.Completed and not dd.isOpen then popup.Visible = false end
+			end)
+			popupFade:Play()
 		end
 		function dd.SetOptions(optionsList)
 			local wasOpen = dd.isOpen
@@ -478,18 +593,32 @@ local function createDropdownBuilder(deps)
 				local option = type(raw) == "table" and {key = raw.key or raw.label, label = tostring(raw.label or raw.key), color = raw.color} or {key = raw, label = tostring(raw)}
 				table.insert(dd.options, option); dd.byKey[option.key] = option
 				-- Keep padding on the caption so it cannot affect the scrolling canvas width.
-				local button = create("TextButton", {
-					LayoutOrder = index, Size = UDim2.fromOffset(optionWidth or math.max(0, math.round(wrap.AbsoluteSize.X)), 30),
-					BackgroundTransparency = 1, BorderSizePixel = 0, AutoButtonColor = false, Text = "", ZIndex = 22, Parent = list,
+				local width = optionWidth or math.max(1, math.round(wrap.AbsoluteSize.X))
+				local button = create("Frame", {
+					LayoutOrder = index, Size = UDim2.fromOffset(width, optionHeight(option.label, width)),
+					BackgroundColor3 = theme.text, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 22, Parent = list,
 				})
 				local caption = create("TextLabel", {
 					Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, 0), BackgroundTransparency = 1,
 					BorderSizePixel = 0, Text = option.label, Font = Enum.Font.GothamMedium, TextColor3 = theme.text,
-					TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextSize = 12, ZIndex = 22, Parent = button,
+					TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+					TextWrapped = true, TextSize = 12, ZIndex = 22, Parent = button,
 				})
 				local item = {option = option, button = button, caption = caption}
 				table.insert(dd.items, item)
-				button.Activated:Connect(function() choose(option) end)
+				local hitTarget = create("TextButton", {
+					Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+					Text = "", AutoButtonColor = false, ZIndex = 23, Parent = button,
+				})
+				local hoverTween
+				local function setHover(hovered)
+					if hoverTween then hoverTween:Cancel() end
+					hoverTween = tweenService:Create(button, tweenInfo, {BackgroundTransparency = hovered and 0.92 or 1})
+					hoverTween:Play()
+				end
+				hitTarget.MouseEnter:Connect(function() setHover(true) end)
+				hitTarget.MouseLeave:Connect(function() setHover(false) end)
+				hitTarget.Activated:Connect(function() choose(option) end)
 			end
 			if not multi and dd.value ~= nil and not dd.byKey[dd.value] then dd.value = nil end
 			if multi then for key in pairs(dd.selected) do if not dd.byKey[key] then dd.selected[key] = nil end end end
@@ -517,7 +646,13 @@ local function createDropdownBuilder(deps)
 		wrap:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 			if dd.isOpen then positionPopup() end
 		end)
-		trigger.Activated:Connect(function() if dd.isOpen then closeDropdowns() else dd.Open() end end)
+		trigger.Activated:Connect(function(input)
+			if popupState.dismissedInput == input then
+				popupState.dismissedInput = nil
+				return
+			end
+			if dd.isOpen then closeDropdowns() else dd.Open() end
+		end)
 		if actionButtons then
 			selectAllButton.Activated:Connect(function()
 				local changed = false
@@ -622,22 +757,61 @@ end
 -- Window layout owns navigation, responsive columns and viewport subscriptions.
 local function createWindowLayout(deps)
 	local create, theme, main = deps.create, deps.theme, deps.main
+	local headerHeight = deps.headerHeight or 26
 	local corner, stroke, vlist, pill = deps.corner, deps.stroke, deps.vlist, deps.pill
 	local makeButton, closeDropdowns, connections = deps.makeButton, deps.closeDropdowns, deps.connections
+	local sidebarSurface = create("Frame", {
+		Position = UDim2.fromOffset(-8, headerHeight - 6), Size = UDim2.new(0, 216, 1, 14 - headerHeight),
+		BackgroundColor3 = theme.card, BorderSizePixel = 0, Parent = main,
+	}, {corner(10)})
+	create("Frame", {
+		Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromScale(0.5, 1),
+		BackgroundColor3 = theme.card, BorderSizePixel = 0, Parent = sidebarSurface,
+	})
 	local sidebar = create("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 26), Size = UDim2.new(0, 208, 1, -52),
-		BackgroundColor3 = theme.card, BorderSizePixel = 0, ScrollBarThickness = 0,
+		Position = UDim2.fromOffset(-8, headerHeight - 6), Size = UDim2.new(0, 216, 1, 14 - headerHeight - 48),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = main,
-	}, {corner(10), stroke(theme.stroke), vlist(8)})
+	}, {vlist(8)})
 	sidebar:FindFirstChildOfClass("UIListLayout").HorizontalAlignment = Enum.HorizontalAlignment.Center
 	create("Frame", {LayoutOrder = -1, Size = UDim2.new(1, -12, 0, 0), BackgroundTransparency = 1, Parent = sidebar})
 	create("Frame", {LayoutOrder = 1000000, Size = UDim2.new(1, -12, 0, 0), BackgroundTransparency = 1, Parent = sidebar})
+	local profile = create("Frame", {
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, -8, 1, 8),
+		Size = UDim2.fromOffset(216, 48), BackgroundTransparency = 1, ZIndex = 3, Parent = main,
+	})
+	create("Frame", {
+		Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = theme.stroke, BorderSizePixel = 0, Parent = profile,
+	})
+	local player = deps.player
+	create("ImageLabel", {
+		Position = UDim2.new(0, 8, 0.5, -14), Size = UDim2.fromOffset(28, 28),
+		BackgroundColor3 = theme.field, BorderSizePixel = 0,
+		Image = player and ("rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=100&h=100") or "",
+		Parent = profile,
+	}, {pill()})
+	create("TextLabel", {
+		Position = UDim2.fromOffset(42, 7), Size = UDim2.new(1, -48, 0, 18),
+		BackgroundTransparency = 1, Text = player and player.DisplayName or "",
+		Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = theme.text,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = profile,
+	})
+	local profileTimer = create("TextLabel", {
+		Position = UDim2.fromOffset(42, 25), Size = UDim2.new(1, -48, 0, 15),
+		BackgroundTransparency = 1, Text = "00:00:00", Font = Enum.Font.GothamMedium,
+		TextSize = 10, TextColor3 = theme.subtext, TextXAlignment = Enum.TextXAlignment.Left, Parent = profile,
+	})
 	local content = create("ScrollingFrame", {
-		Position = UDim2.fromOffset(216, 26), Size = UDim2.new(1, -222, 1, -52),
+		Position = UDim2.fromOffset(216, headerHeight + 38), Size = UDim2.new(1, -222, 1, -(headerHeight + 38)),
 		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
 		ScrollBarImageColor3 = theme.accent, ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(), Parent = main,
+	})
+	local tabHeader = create("TextLabel", {
+		Position = UDim2.fromOffset(216, headerHeight + 8), Size = UDim2.new(1, -222, 0, 22),
+		BackgroundTransparency = 1, Text = "", Font = Enum.Font.GothamBold, TextSize = 16,
+		TextColor3 = theme.text, TextXAlignment = Enum.TextXAlignment.Left, Parent = main,
 	})
 	local twoColumn, columnSets, tabs = false, {}, {}
 	local function columnSize(two) return two and UDim2.new(0.5, -5, 0, 0) or UDim2.new(1, 0, 0, 0) end
@@ -668,16 +842,21 @@ local function createWindowLayout(deps)
 	local function applyLayout()
 		local camera = workspace.CurrentCamera
 		local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
-		local width = math.min(math.clamp(math.floor(viewport.X * 0.5), 320, 640), viewport.X - 16)
-		local height = math.min(math.clamp(math.floor(viewport.Y * 0.75), 220, 580), viewport.Y - 16)
+		local width = math.min(math.floor(math.clamp(math.floor(viewport.X * 0.5), 320, 640) * 1.2), viewport.X - 16)
+		local height = math.floor(math.min(math.clamp(math.floor(viewport.Y * 0.75), 220, 580), viewport.Y - 16) * 0.95)
 		local innerWidth = math.max(0, width - 16)
-		local sideWidth = math.floor(math.max(0, innerWidth - 8) * 0.2)
+		local originalSideWidth = math.floor(math.max(0, innerWidth - 8) * 0.2)
+		local sideWidth = math.floor((originalSideWidth + 8) * 1.2) - 8
 		local cardWidth = innerWidth - sideWidth - 14
 		twoColumn = cardWidth >= 380
 		main.Size = UDim2.fromOffset(width, height)
-		sidebar.Size = UDim2.new(0, sideWidth, 1, -52)
-		content.Position = UDim2.fromOffset(sideWidth + 8, 26)
-		content.Size = UDim2.new(1, -(sideWidth + 14), 1, -52)
+		sidebar.Size = UDim2.new(0, sideWidth + 8, 1, 14 - headerHeight - 48)
+		sidebarSurface.Size = UDim2.new(0, sideWidth + 8, 1, 14 - headerHeight)
+		profile.Size = UDim2.fromOffset(sideWidth + 8, 48)
+		tabHeader.Position = UDim2.fromOffset(sideWidth + 8, headerHeight + 8)
+		tabHeader.Size = UDim2.new(1, -(sideWidth + 14), 0, 22)
+		content.Position = UDim2.fromOffset(sideWidth + 8, headerHeight + 38)
+		content.Size = UDim2.new(1, -(sideWidth + 14), 1, -(headerHeight + 38))
 		refreshColumns()
 	end
 	applyLayout()
@@ -694,35 +873,144 @@ local function createWindowLayout(deps)
 	table.insert(connections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() watchCamera(); applyLayout() end))
 
 	local activeTab
+	local tweenService = game:GetService("TweenService")
+	local indicatorTween
 	local function selectTab(name)
+		local previous = tabs[activeTab]
+		local previousCenter
+		if previous and previous.bar.Visible then
+			previousCenter = previous.bar.AbsolutePosition.Y + previous.bar.AbsoluteSize.Y / 2
+		end
+		if indicatorTween then indicatorTween:Cancel(); indicatorTween = nil end
 		activeTab = name
+		tabHeader.Text = name
 		closeDropdowns()
 		content.CanvasPosition = Vector2.zero
 		for tabName, tab in pairs(tabs) do
 			local selected = tabName == name
 			tab.page.Visible = selected
-			tab.button.BackgroundTransparency = selected and 0 or 1
-			tab.label.TextColor3 = selected and theme.accent or theme.body
+			tab.button.BackgroundTransparency = 1
+			tab.label.TextColor3 = selected and Color3.new(1, 1, 1) or theme.body
+			if tab.icon then tab.icon.ImageColor3 = selected and Color3.new(1, 1, 1) or theme.subtext end
 			tab.bar.Visible = selected
+			tab.bar.Position = UDim2.new(0, 0, 0.5, 0)
+			tab.bar.Size = UDim2.fromOffset(3, 14)
+		end
+		local selected = tabs[name]
+		if selected and previousCenter and previous ~= selected then
+			local bar = selected.bar
+			bar.Position = UDim2.new(0, 0, 0, previousCenter - selected.button.AbsolutePosition.Y)
+			bar.Size = UDim2.fromOffset(3, 21)
+			indicatorTween = tweenService:Create(bar, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(3, 14),
+			})
+			indicatorTween:Play()
 		end
 	end
-	local function addTab(order, name)
+	local function addTab(order, name, iconName)
 		assert(type(name) == "string" and name ~= "", "tab name must be a non-empty string")
 		assert(not tabs[name], "tab already exists: " .. name)
-		local button = makeButton({
-			LayoutOrder = order, Size = UDim2.new(1, -12, 0, 36), BackgroundColor3 = theme.accentDim,
-			BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = sidebar,
-		}, nil, false)
-		local bar = create("Frame", {Size = UDim2.fromOffset(3, 14), Position = UDim2.new(0, 0, 0.5, -7), BackgroundColor3 = theme.accent, BorderSizePixel = 0, Visible = false, Parent = button}, {pill()})
-		local label = create("TextLabel", {Size = UDim2.new(1, -14, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1, Text = name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = theme.body, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Parent = button})
+		local button = create("Frame", {
+			LayoutOrder = order, Size = UDim2.new(1, -12, 0, 24),
+			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = sidebar,
+		})
+		local bar = create("Frame", {AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(3, 14), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = theme.accent, BorderSizePixel = 0, Visible = false, Parent = button}, {pill()})
+		local iconSlot = create("Frame", {
+			Position = UDim2.new(0, 8, 0.5, -9), Size = UDim2.fromOffset(18, 18),
+			BackgroundTransparency = 1, Parent = button,
+		})
+		local icon = drawCardIcon(iconSlot, iconName or TAB_ICONS[name] or "menu", theme)
+		if icon then icon.ImageColor3 = theme.subtext end
+		local label = create("TextLabel", {Size = UDim2.new(1, -38, 1, 0), Position = UDim2.fromOffset(34, 0), BackgroundTransparency = 1, Text = name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = theme.body, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Parent = button})
 		local page = create("Frame", {Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false, Parent = content}, {vlist(8)})
-		tabs[name] = {button = button, label = label, bar = bar, page = page}
-		button.Activated:Connect(function() selectTab(name) end)
+		tabs[name] = {button = button, label = label, bar = bar, page = page, icon = icon}
+		local hitTarget = create("TextButton", {
+			Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
+			AutoButtonColor = false, BorderSizePixel = 0, Parent = button,
+		})
+		hitTarget.Activated:Connect(function() selectTab(name) end)
 		if not activeTab then selectTab(name) end
 		return makeColumns(page, 1)
 	end
 
-	return {addTab = addTab, selectTab = selectTab}
+	return {addTab = addTab, selectTab = selectTab, sidebar = sidebar, profileTimer = profileTimer}
+end
+
+-- Toasts live outside the main window so they remain visible when it is hidden.
+local function createToastController(gui, theme)
+	local tweenService = game:GetService("TweenService")
+	local textService = game:GetService("TextService")
+	local holder = create("Frame", {
+		Name = "Toasts", AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -16, 1, -16), Size = UDim2.new(0.85, 0, 1, -32),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 300, Parent = gui,
+	}, {
+		create("UISizeConstraint", {MaxSize = Vector2.new(340, 10000)}),
+		create("UIListLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8),
+			VerticalAlignment = Enum.VerticalAlignment.Bottom,
+		}),
+	})
+	local colors = {
+		info = theme.accent, success = Color3.fromRGB(90, 215, 120),
+		warning = Color3.fromRGB(255, 200, 80), error = Color3.fromRGB(240, 85, 85),
+	}
+	local pending, active, sequence = {}, 0, 0
+	local fade = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local pump
+	pump = function()
+		if not holder.Parent then return end
+		while active < 4 and #pending > 0 do
+			local item = table.remove(pending, 1)
+			active = active + 1
+			sequence = sequence + 1
+			local textWidth = holder.AbsoluteSize.X > 0 and holder.AbsoluteSize.X - 24 or 316
+			local textHeight = textService:GetTextSize(item.message, 12, Enum.Font.Gotham, Vector2.new(math.max(1, textWidth), 10000)).Y
+			textHeight = math.max(15, math.ceil(textHeight))
+			local group = create("CanvasGroup", {
+				Name = "Toast", LayoutOrder = sequence, Size = UDim2.new(1, 0, 0, 25 + textHeight + 3),
+				BackgroundColor3 = theme.card, BorderSizePixel = 0, GroupTransparency = 1,
+				ZIndex = 301, Parent = holder,
+			}, {corner(10), stroke(theme.stroke)})
+			create("Frame", {
+				Position = UDim2.fromOffset(0, 6), Size = UDim2.new(0, 3, 1, -12),
+				BackgroundColor3 = colors[item.kind] or colors.info, BorderSizePixel = 0, Parent = group,
+			}, {pill()})
+			create("TextLabel", {
+				Position = UDim2.fromOffset(12, 5), Size = UDim2.new(1, -24, 0, 18),
+				BackgroundTransparency = 1, Text = item.title, Font = Enum.Font.GothamBold,
+				TextSize = 13, TextColor3 = theme.text, TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd, Parent = group,
+			})
+			create("TextLabel", {
+				Position = UDim2.fromOffset(12, 25), Size = UDim2.new(1, -24, 0, textHeight),
+				BackgroundTransparency = 1, Text = item.message, Font = Enum.Font.Gotham,
+				TextSize = 12, TextColor3 = theme.body, TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+				TextTruncate = Enum.TextTruncate.AtEnd, Parent = group,
+			})
+			tweenService:Create(group, fade, {GroupTransparency = 0}):Play()
+			task.delay(item.duration + 0.22, function()
+				if not group.Parent then return end
+				local tween = tweenService:Create(group, fade, {GroupTransparency = 1})
+				tween.Completed:Once(function()
+					if not group.Parent then return end
+					group:Destroy()
+					active = active - 1
+					pump()
+				end)
+				tween:Play()
+			end)
+		end
+	end
+	return function(title, message, duration, kind)
+		if not holder.Parent then return end
+		table.insert(pending, {
+			title = tostring(title or "Notification"), message = tostring(message or ""),
+			duration = math.max(0.5, tonumber(duration) or 3), kind = kind,
+		})
+		pump()
+	end
 end
 
 function UI.new(options)
@@ -774,25 +1062,32 @@ function UI.new(options)
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = guiParent,
 	})
+	local Toast = createToastController(gui, theme)
 	local backdrop = create("Frame", {
 		Name = "MainBackdrop", Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45,
 		BorderSizePixel = 0, ZIndex = 1, Parent = gui,
 	})
-	local main = create("Frame", {
+	local main = create("CanvasGroup", {
 		Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(380, 460), BackgroundColor3 = theme.bg, BorderSizePixel = 0, Active = false, ZIndex = 2, Parent = gui,
-	}, {corner(16), stroke(theme.stroke), pad(8, 6, 8, 8)})
-	local titleBar = create("TextLabel", {
-		Name = "DragHandle", Size = UDim2.new(1, -28, 0, 20),
-		BackgroundTransparency = 1, BorderSizePixel = 0, Text = options.Title or "Ray Hub",
-		Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = theme.subtext,
-		TextXAlignment = Enum.TextXAlignment.Left, Parent = main, ZIndex = 3,
-	})
-	local closeButton = makeButton({
-		Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -20, 0, 0),
-		Text = "×", TextSize = 16, Parent = main, ZIndex = 4,
-	})
+		Size = UDim2.fromOffset(380, 460), BackgroundColor3 = theme.bg, BorderSizePixel = 0,
+		GroupTransparency = 0, Active = false, ZIndex = 2, Parent = gui,
+	}, {corner(16), pad(8, 6, 8, 8)})
+	local titleBar, closeButton
+	local hideHeader = options.HideHeader ~= false
+	local headerHeight = hideHeader and 0 or 26
+	if not hideHeader then
+		titleBar = create("TextLabel", {
+			Name = "DragHandle", Size = UDim2.new(1, -28, 0, 20),
+			BackgroundTransparency = 1, BorderSizePixel = 0, Text = options.Title or "Ray Hub",
+			Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = theme.subtext,
+			TextXAlignment = Enum.TextXAlignment.Left, Parent = main, ZIndex = 3,
+		})
+		closeButton = makeButton({
+			Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -20, 0, 0),
+			Text = "×", TextSize = 16, Parent = main, ZIndex = 4,
+		})
+	end
 
 	local popupState = {}
 	local catcher = create("Frame", {
@@ -805,6 +1100,7 @@ function UI.new(options)
 	end
 	catcher.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			popupState.dismissedInput = input
 			closeDropdowns()
 		end
 	end)
@@ -812,44 +1108,72 @@ function UI.new(options)
 	local modalList = {}
 	local makeModal = createModalBuilder({create = create, theme = theme, gui = gui, makeButton = makeButton,
 		corner = corner, stroke = stroke, pad = pad, vlist = vlist, modalList = modalList})
+	local visibilityTweenService = game:GetService("TweenService")
+	local visibilityInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local desiredVisible = true
+	local mainFade, backdropFade
 	local function setMainVisible(visible)
-		main.Visible, backdrop.Visible = visible, visible
-		if not visible then closeDropdowns(); for _, modal in ipairs(modalList) do modal.Hide() end end
+		if desiredVisible == visible then return end
+		desiredVisible = visible
+		if mainFade then mainFade:Cancel() end
+		if backdropFade then backdropFade:Cancel() end
+		if visible then
+			if not main.Visible then
+				main.GroupTransparency, backdrop.BackgroundTransparency = 1, 1
+			end
+			main.Visible, backdrop.Visible = true, true
+		else
+			closeDropdowns()
+			for _, modal in ipairs(modalList) do modal.Hide() end
+		end
+		local tween = visibilityTweenService:Create(main, visibilityInfo, {GroupTransparency = visible and 0 or 1})
+		mainFade = tween
+		backdropFade = visibilityTweenService:Create(backdrop, visibilityInfo, {BackgroundTransparency = visible and 0.45 or 1})
+		tween.Completed:Once(function(state)
+			if mainFade == tween and state == Enum.PlaybackState.Completed and not desiredVisible then
+				main.Visible, backdrop.Visible = false, false
+			end
+		end)
+		tween:Play()
+		backdropFade:Play()
 	end
-	local function toggleMainVisible() setMainVisible(not main.Visible) end
+	local function toggleMainVisible() setMainVisible(not desiredVisible) end
 	local sessionStarted = options.SessionStartedAt or os.clock()
+	local scriptName = options.ScriptName or "RayHub"
+	local scriptTextWidth = math.ceil(game:GetService("TextService"):GetTextSize(
+		scriptName, 11, Enum.Font.GothamBold, Vector2.new(10000, 30)
+	).X)
 	local floatButton = makeButton({
 		Name = "SessionToggle", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.1, 0),
-		Size = UDim2.fromOffset(176, 30), Text = "", ZIndex = 100, Parent = gui,
+		Size = UDim2.fromOffset(scriptTextWidth + 39, 30), Text = "", ZIndex = 100, Parent = gui,
 	})
+	local floatVisual = buttonVisuals[floatButton]
+	local floatCorner = floatVisual:FindFirstChildOfClass("UICorner")
+	if floatCorner then floatCorner.CornerRadius = UDim.new(1, 0) end
 	create("TextLabel", {
 		Position = UDim2.new(0, 8, 0.5, -7), Size = UDim2.fromOffset(14, 14),
 		BackgroundColor3 = theme.accent, Text = string.sub(options.ScriptName or "R", 1, 1),
 		Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = theme.text, ZIndex = 101, Parent = buttonVisuals[floatButton],
 	}, {pill()})
 	create("TextLabel", {
-		Position = UDim2.new(0, 29, 0, 0), Size = UDim2.new(0, 74, 1, 0), BackgroundTransparency = 1,
-		Text = options.ScriptName or "RayHub", Font = Enum.Font.GothamBold, TextSize = 11,
+		Position = UDim2.new(0, 29, 0, 0), Size = UDim2.new(0, scriptTextWidth, 1, 0), BackgroundTransparency = 1,
+		Text = scriptName, Font = Enum.Font.GothamBold, TextSize = 11,
 		TextColor3 = theme.text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 101, Parent = buttonVisuals[floatButton],
 	})
-	local timer = create("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -9, 0, 0), Size = UDim2.new(0, 68, 1, 0),
-		BackgroundTransparency = 1, Text = "00:00:00", Font = Enum.Font.GothamMedium, TextSize = 10,
-		TextColor3 = theme.subtext, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 101, Parent = buttonVisuals[floatButton],
-	})
 	floatButton.Activated:Connect(toggleMainVisible)
-	task.spawn(function()
-		while alive and gui.Parent do
-			local seconds = math.max(0, math.floor(os.clock() - sessionStarted))
-			timer.Text = string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
-			task.wait(0.25)
-		end
-	end)
 
 	local windowLayout = createWindowLayout({
 		create = create, theme = theme, main = main, corner = corner, stroke = stroke, vlist = vlist,
+		headerHeight = headerHeight, player = player,
 		pill = pill, makeButton = makeButton, closeDropdowns = closeDropdowns, connections = connections,
 	})
+	task.spawn(function()
+		while alive and gui.Parent do
+			local seconds = math.max(0, math.floor(os.clock() - sessionStarted))
+			windowLayout.profileTimer.Text = string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+			task.wait(0.25)
+		end
+	end)
 	local addTab, selectTab = windowLayout.addTab, windowLayout.selectTab
 
 	local controls = createControlBuilders({
@@ -859,6 +1183,7 @@ function UI.new(options)
 		GetFeature = GetFeature, refreshers = refreshers, connections = connections, markConfigDirty = markConfigDirty,
 	})
 	local makeCard, makeLine, makeInput = controls.makeCard, controls.makeLine, controls.makeInput
+	local makeDivider = createDividerBuilder(theme)
 	local makeToggle, makeDropdown = controls.makeToggle, controls.makeDropdown
 
 	local function addTabModule(moduleSource, name)
@@ -882,9 +1207,9 @@ function UI.new(options)
 		SetFeature = SetFeature, GetFeature = GetFeature, notify = notify, onChange = onChange,
 		SetConfigDirtyHandler = stateController.SetConfigDirtyHandler,
 		markConfigDirty = markConfigDirty, addTab = addTab, makeCard = makeCard, makeToggle = makeToggle,
-		makeDropdown = makeDropdown, makeLine = makeLine, makeInput = makeInput, makeButton = makeButton,
+		makeDropdown = makeDropdown, makeLine = makeLine, makeDivider = makeDivider, makeInput = makeInput, makeButton = makeButton,
 		makeCheckbox = controls.makeCheckbox, makeSlider = controls.makeSlider,
-		makeModal = makeModal, create = create, corner = corner, pill = pill, stroke = stroke, pad = pad, vlist = vlist,
+		makeModal = makeModal, Toast = Toast, create = create, corner = corner, pill = pill, stroke = stroke, pad = pad, vlist = vlist,
 		THEME = theme, gui = gui, connections = connections, refreshers = refreshers,
 		AutumnTravel = options.AutumnTravel, getHRP = options.getHRP,
 		getRemote = options.getRemote, invoke = options.invoke, pathString = options.pathString,
@@ -893,22 +1218,35 @@ function UI.new(options)
 		GRAY = options.GRAY or Color3.fromRGB(150, 150, 160), RED = options.RED or Color3.fromRGB(240, 85, 85),
 	}
 
-	local hotkeyRow = create("Frame", {Position = UDim2.new(0, 0, 1, -22), Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, ZIndex = 3, Parent = main}, {pad(2, 0, 2, 0)})
-	create("TextLabel", {Size = UDim2.new(0.5, 0, 1, 0), BackgroundTransparency = 1, Text = "Show / hide GUI", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = theme.subtext, TextXAlignment = Enum.TextXAlignment.Left, Parent = hotkeyRow})
-	local hotkey = makeButton({Size = UDim2.fromOffset(104, 20), Position = UDim2.new(1, -104, 0.5, -10), Text = "[ " .. State.Hotkey.Name .. " ]", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = theme.accent, AutoButtonColor = false, ZIndex = 4, Parent = hotkeyRow})
 	local inputService = game:GetService("UserInputService")
 	local app
 	local capturingHotkey = false
+	local hotkey
 	local function refreshHotkey()
-		hotkey.Text = capturingHotkey and "Press a key..." or ("[ " .. State.Hotkey.Name .. " ]")
+		if hotkey then hotkey.Text = capturingHotkey and "Press a key..." or ("[ " .. State.Hotkey.Name .. " ]") end
 	end
 	table.insert(refreshers, refreshHotkey)
-	local function editHotkey()
-		capturingHotkey = true
-		refreshHotkey()
+	local function makeHotkey(parent, order)
+		local row = create("Frame", {
+			LayoutOrder = order, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Parent = parent,
+		})
+		create("TextLabel", {
+			Size = UDim2.new(1, -110, 1, 0), BackgroundTransparency = 1, Text = "Show / hide GUI",
+			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = theme.subtext,
+			TextXAlignment = Enum.TextXAlignment.Left, Parent = row,
+		})
+		hotkey = makeButton({
+			Size = UDim2.fromOffset(104, 20), Position = UDim2.new(1, -104, 0.5, -10),
+			Text = "[ " .. State.Hotkey.Name .. " ]", Font = Enum.Font.GothamBold,
+			TextSize = 11, TextColor3 = theme.accent, Parent = row,
+		})
+		hotkey.Activated:Connect(function()
+			capturingHotkey = true
+			refreshHotkey()
+		end)
+		return row
 	end
-	table.insert(connections, hotkey.MouseButton1Click:Connect(editHotkey))
-	table.insert(connections, hotkey.Activated:Connect(editHotkey))
+	context.makeHotkey = makeHotkey
 	local function containsPoint(object, point)
 		local position, size = object.AbsolutePosition, object.AbsoluteSize
 		return point.X >= position.X and point.X < position.X + size.X
@@ -922,11 +1260,9 @@ function UI.new(options)
 				if modal.IsVisible and modal.IsVisible() then return end
 			end
 			if popupState.current then return end
-			if containsPoint(closeButton, input.Position) then
+			if closeButton and containsPoint(closeButton, input.Position) then
 				if app then app:Unload() end
-			elseif containsPoint(hotkey, input.Position) then
-				editHotkey()
-			elseif containsPoint(titleBar, input.Position) then
+			elseif titleBar and containsPoint(titleBar, input.Position) then
 				closeDropdowns()
 				drag.active, drag.origin, drag.position = input, input.Position, main.Position
 				drag.absolute = main.AbsolutePosition
@@ -962,6 +1298,7 @@ function UI.new(options)
 		if input == drag.active or (drag.active and drag.active.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1) then drag.active = nil end
 	end))
 	app = {Context = context, Gui = gui, Theme = theme}
+	function app:Toast(title, message, duration, kind) Toast(title, message, duration, kind) end
 	function app:SetVisible(visible) setMainVisible(visible == true) end
 	function app:SetHotkey(keyCode)
 		if typeof(keyCode) ~= "EnumItem" or keyCode.EnumType ~= Enum.KeyCode or keyCode == Enum.KeyCode.Unknown then return false end
@@ -993,8 +1330,10 @@ function UI.new(options)
 		if not destroyed then warn("[RayHub] Could not destroy UI: " .. tostring(destroyError)) end
 	end
 	local function close() app:Unload() end
-	table.insert(connections, closeButton.MouseButton1Click:Connect(close))
-	table.insert(connections, closeButton.Activated:Connect(close))
+	if closeButton then
+		table.insert(connections, closeButton.MouseButton1Click:Connect(close))
+		table.insert(connections, closeButton.Activated:Connect(close))
+	end
 	return app
 end
 

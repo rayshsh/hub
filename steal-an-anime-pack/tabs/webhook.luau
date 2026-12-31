@@ -1,6 +1,6 @@
 return function(ctx)
 	local tab = ctx.addTab(3, "Webhook")
-	local card = ctx.makeCard(tab.left, nil, "Webhook")
+	local card = ctx.makeCard(tab.left, "webhook", "Webhook")
 	local featureName = "WebhookEnabled"
 	if ctx.State.Features[featureName] == nil then
 		ctx.State.Features[featureName] = false
@@ -9,11 +9,10 @@ return function(ctx)
 	local webhookUrl = ""
 	local busy = false
 	local pendingPosts = {}
-	local status = ctx.makeLine(card, 4, 11, ctx.THEME.subtext)
-	status.Text = "Idle"
+	local status = "Idle"
 
 	local function setStatus(text)
-		if ctx.Alive then status.Text = text end
+		if ctx.Alive then status = text end
 	end
 
 	local urlInput = ctx.makeInput(card, 2, "Webhook URL", "", "https://discord.com/api/webhooks/...")

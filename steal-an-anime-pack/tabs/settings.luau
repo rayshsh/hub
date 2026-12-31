@@ -237,12 +237,36 @@ return function(ctx)
 		}
 	end
 
+	local function copySnapshot(value, seen)
+		if type(value) ~= "table" then return value end
+		seen = seen or {}
+		if seen[value] then return seen[value] end
+		local copy = {}
+		seen[value] = copy
+		for key, item in pairs(value) do
+			copy[key] = copySnapshot(item, seen)
+		end
+		return copy
+	end
+
+	local function snapshotsEqual(a, b)
+		if type(a) ~= type(b) then return false end
+		if type(a) ~= "table" then return a == b end
+		for key, value in pairs(a) do
+			if not snapshotsEqual(value, b[key]) then return false end
+		end
+		for key in pairs(b) do
+			if a[key] == nil then return false end
+		end
+		return true
+	end
+
 	local function snapshotEncoded()
 		local settings, err = collectSettings()
 		if not settings then return nil, err end
 		local encoded, encodeError = encodeJson(settings)
 		if not encoded then return nil, encodeError end
-		return encoded, settings
+		return copySnapshot(settings), settings
 	end
 
 	local function applySettings(settings)
@@ -290,7 +314,7 @@ return function(ctx)
 		if not ctx.Alive or not autosaveEnabled or not (loadedConfigName or loadedUserdata) then return end
 		local encoded, settings = snapshotEncoded()
 		if not encoded then return end
-		if encoded == lastSavedSnapshot then return end
+		if snapshotsEqual(encoded, lastSavedSnapshot) then return end
 		local errors = {}
 		if loadedConfigName then
 			local ok, err = writeJson(configPath(loadedConfigName), makePayload(settings))
@@ -316,18 +340,18 @@ return function(ctx)
 	end)
 
 	local function saveConfig(name, creating)
-		local safeName = normalizeName(name)
-		if not safeName then return false end
-		local folderReady = ensureFolder(CONFIG_FOLDER)
-		if not folderReady then return false end
+		local safeName, nameError = normalizeName(name)
+		if not safeName then return false, nameError end
+		local folderReady, folderError = ensureFolder(CONFIG_FOLDER)
+		if not folderReady then return false, folderError end
 		local path = configPath(safeName)
-		if creating and fileExists(path) then return false end
-		if creating and not fsFunction("isfile") then return false end
+		if creating and fileExists(path) then return false, "A config with that name already exists." end
+		if creating and not fsFunction("isfile") then return false, "File checks are unavailable." end
 		local encoded, settingsOrError = snapshotEncoded()
-		if not encoded then return false end
+		if not encoded then return false, settingsOrError end
 		local payload = makePayload(settingsOrError)
-		local ok = writeJson(path, payload)
-		if not ok then return false end
+		local ok, err = writeJson(path, payload)
+		if not ok then return false, err end
 		selectedConfigName, loadedConfigName, loadedUserdata = safeName, safeName, false
 		configNameInput.Text = safeName
 		lastSavedSnapshot = encoded
@@ -353,8 +377,7 @@ return function(ctx)
 		local ok, warnings = applySettings(payload.settings)
 		if not ok then return false end
 		if warnings then warn("[RayHub] Config loaded with skipped settings: " .. warnings) end
-		local encoded = encodeJson(payload.settings)
-		lastSavedSnapshot = encoded
+		lastSavedSnapshot = copySnapshot(payload.settings)
 		if isUserdata then loadedConfigName = nil else loadedConfigName = configName end
 		loadedUserdata = isUserdata
 		return true
@@ -388,54 +411,156 @@ return function(ctx)
 		return input
 	end
 
+	local function feedback(message, success)
+		ctx.Toast(success and "Config" or "Config error", message, 3, success and "success" or "error")
+	end
+
 	local function createAction()
-		local safeName = normalizeName(configNameInput.Text)
-		if not safeName then return end
-		saveConfig(safeName, true)
+		local safeName, err = normalizeName(configNameInput.Text)
+		if not safeName then feedback(err, false); return end
+		local ok, saveError = saveConfig(safeName, true)
+		if ok then feedback("Config " .. safeName .. " has been created", true)
+		else feedback(saveError or "Could not create config.", false) end
 	end
 
 	local function saveAction()
-		local name = selectedName()
-		if not name then return end
-		saveConfig(name, false)
+		local name, err = normalizeName(selectedName())
+		if not name then feedback(err, false); return end
+		local ok, saveError = saveConfig(name, false)
+		if ok then feedback(name .. " has been saved!", true)
+		else feedback(saveError or "Could not save config.", false) end
 	end
 
 	local function loadAction()
-		local name = selectedName()
-		if not name then return end
-		loadConfig(name)
+		local name, err = normalizeName(selectedName())
+		if not name then feedback(err, false); return end
+		if loadConfig(name) then feedback(name .. " has been loaded!", true)
+		else feedback("Could not load " .. name .. ".", false) end
 	end
 
-	local function deleteAction()
-		local name = normalizeName(selectedName())
-		if not name then return end
+	local deleteModal = ctx.makeModal()
+	local function deleteConfig(name)
+		if not ctx.Alive then return end
 		local path = configPath(name)
 		local delfileFn = fsFunction("delfile")
-		if not delfileFn then return end
-		if not fileExists(path) then return end
+		if not delfileFn then feedback("Delete is unavailable.", false); return end
+		if not fileExists(path) then feedback("Config " .. name .. " was not found.", false); return end
 		local ok = pcall(delfileFn, path)
-		if not ok then return end
-		if managerSettings.defaultConfig == name then managerSettings.defaultConfig = nil; saveManagerSettings() end
+		if not ok then feedback("Could not delete " .. name .. ".", false); return end
+		local managerChanged = false
+		if managerSettings.defaultConfig == name then
+			managerSettings.defaultConfig = nil
+			managerChanged = true
+		end
+		if managerSettings.lastConfigName == name then
+			managerSettings.lastConfigName = nil
+			managerChanged = true
+		end
+		if managerChanged then saveManagerSettings() end
 		if loadedConfigName == name then loadedConfigName = nil; lastSavedSnapshot = nil end
 		selectedConfigName = nil
 		configNameInput.Text = ""
 		configDropdown.SetValue(nil)
 		refreshList()
+		feedback(name .. " has been deleted!", true)
+	end
+
+	local function deleteAction()
+		local name, err = normalizeName(selectedName())
+		if not name then feedback(err, false); return end
+		if not fileExists(configPath(name)) then feedback("Config " .. name .. " was not found.", false); return end
+		deleteModal.Show({
+			title = "Delete configuration",
+			message = 'Delete "' .. name .. '"? This cannot be undone.',
+			confirmText = "Delete",
+			cancelText = "Cancel",
+			onConfirm = function() deleteConfig(name) end,
+		})
 	end
 
 	local function setDefaultAction()
-		local name = normalizeName(selectedName())
-		if not name then return end
-		if not fileExists(configPath(name)) then return end
+		local name, err = normalizeName(selectedName())
+		if not name then feedback(err, false); return end
+		if not fileExists(configPath(name)) then feedback("Config " .. name .. " was not found.", false); return end
+		local previous = managerSettings.defaultConfig
 		managerSettings.defaultConfig = name
-		saveManagerSettings()
+		local ok = saveManagerSettings()
+		if not ok then
+			managerSettings.defaultConfig = previous
+			feedback("Could not save the default config.", false)
+			return
+		end
 		if refreshAutomationInfo then refreshAutomationInfo() end
+		feedback(name .. " has been set as default!", true)
 	end
 
 	local function clearDefaultAction()
+		if not managerSettings.defaultConfig then feedback("No default config is set.", false); return end
+		local previous = managerSettings.defaultConfig
 		managerSettings.defaultConfig = nil
-		saveManagerSettings()
+		local ok = saveManagerSettings()
+		if not ok then
+			managerSettings.defaultConfig = previous
+			feedback("Could not clear the default config.", false)
+			return
+		end
 		if refreshAutomationInfo then refreshAutomationInfo() end
+		feedback("Default config has been cleared!", true)
+	end
+
+	local SHARE_PREFIX = "RayHubConfig1:"
+	local function exportAction()
+		local name, err = normalizeName(selectedName())
+		if not name then feedback(err, false); return end
+		local payload = readPayload(configPath(name))
+		if not payload then feedback("Could not read " .. name .. ".", false); return end
+		local encoded, encodeError = encodeJson({
+			gameKey = gameKey, name = name, payload = payload,
+		})
+		if not encoded then feedback(encodeError or "Could not export config.", false); return end
+		local clipboard = fsFunction("setclipboard") or fsFunction("toclipboard")
+		if not clipboard then feedback("Clipboard is unavailable.", false); return end
+		local ok = pcall(clipboard, SHARE_PREFIX .. encoded)
+		if not ok then feedback("Could not copy config to clipboard.", false); return end
+		feedback(name .. " has been copied to the clipboard!", true)
+	end
+
+	local function importAction(input)
+		local text = input.Text:match("^%s*(.-)%s*$")
+		if text:sub(1, #SHARE_PREFIX) ~= SHARE_PREFIX then
+			feedback("Paste a valid exported config string.", false)
+			return
+		end
+		local json = text:sub(#SHARE_PREFIX + 1)
+		local decode = jsonFunction("decode")
+		local ok, data = false, nil
+		if decode then ok, data = pcall(decode, json) end
+		if not ok or type(data) ~= "table" then
+			ok, data = pcall(function() return game:GetService("HttpService"):JSONDecode(json) end)
+		end
+		if not ok or type(data) ~= "table" or data.gameKey ~= gameKey
+			or type(data.payload) ~= "table" or data.payload.version ~= CONFIG_VERSION
+			or type(data.payload.settings) ~= "table" or type(data.payload.settings.features) ~= "table" then
+			feedback("Invalid config or config belongs to another game.", false)
+			return
+		end
+		local name, err = normalizeName(data.name)
+		if not name then feedback(err, false); return end
+		if not fsFunction("isfile") then feedback("File checks are unavailable.", false); return end
+		local folderReady, folderError = ensureFolder(CONFIG_FOLDER)
+		if not folderReady then feedback(folderError or "Could not create config folder.", false); return end
+		local base, suffix = name, 2
+		while fileExists(configPath(name)) do
+			local ending = "_" .. tostring(suffix)
+			name = base:sub(1, 32 - #ending) .. ending
+			suffix = suffix + 1
+		end
+		local written, writeError = writeJson(configPath(name), data.payload)
+		if not written then feedback(writeError or "Could not import config.", false); return end
+		input.Text = ""
+		refreshList()
+		if loadConfig(name) then feedback(name .. " has been imported and loaded!", true)
+		else feedback(name .. " was imported but could not be loaded.", false) end
 	end
 
 	local function buttonRow(parent, order, firstText, firstFn, secondText, secondFn)
@@ -460,12 +585,9 @@ return function(ctx)
 	end
 
 	local tab = ctx.addTab(7, "Settings")
-	local configBody = makeCard(tab.left, function(tile)
-		create("TextLabel", {
-			Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "⚙",
-			Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = THEME.accent, Parent = tile,
-		})
-	end, "Configs")
+	local configBody = makeCard(tab.left, "folder", "Configs")
+	local menuBody = makeCard(tab.right, "menu", "Menu")
+	ctx.makeHotkey(menuBody, 1)
 
 	configNameInput = makeInput(configBody, 1, "Configuration name", "", "e.g. Main")
 	configDropdown = makeDropdown(configBody, 2, {
@@ -516,6 +638,21 @@ refreshButton.Activated:Connect(refreshList)
 	end
 	local defaultLine = makeLine(configBody, 11, 11, THEME.subtext)
 	local autoloadLine = makeLine(configBody, 12, 11, THEME.subtext)
+	ctx.makeDivider(configBody, 13, "Share")
+	local exportButton = makeButton({
+		LayoutOrder = 14, Size = UDim2.new(1, 0, 0, 24), Text = "Export Config", Parent = configBody,
+	})
+	exportButton.Activated:Connect(exportAction)
+	local importInput = create("TextBox", {
+		LayoutOrder = 15, Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = THEME.field,
+		BorderSizePixel = 0, Text = "", PlaceholderText = "Paste config string...",
+		PlaceholderColor3 = THEME.subtext, TextColor3 = THEME.text, Font = Enum.Font.GothamMedium,
+		TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, Parent = configBody,
+	}, {ctx.corner(8), ctx.pad(8, 0, 8, 0)})
+	local importButton = makeButton({
+		LayoutOrder = 16, Size = UDim2.new(1, 0, 0, 24), Text = "Import Config", Parent = configBody,
+	})
+	importButton.Activated:Connect(function() importAction(importInput) end)
 	refreshAutomationInfo = function()
 		defaultLine.Text = "Default: " .. (managerSettings.defaultConfig or "None")
 		autoloadLine.Text = "Autoload: " .. managerSettings.autoloadMode .. (managerSettings.perAccount and " • Per Account" or "")

@@ -237,12 +237,36 @@ return function(ctx)
 		}
 	end
 
+	local function copySnapshot(value, seen)
+		if type(value) ~= "table" then return value end
+		seen = seen or {}
+		if seen[value] then return seen[value] end
+		local copy = {}
+		seen[value] = copy
+		for key, item in pairs(value) do
+			copy[key] = copySnapshot(item, seen)
+		end
+		return copy
+	end
+
+	local function snapshotsEqual(a, b)
+		if type(a) ~= type(b) then return false end
+		if type(a) ~= "table" then return a == b end
+		for key, value in pairs(a) do
+			if not snapshotsEqual(value, b[key]) then return false end
+		end
+		for key in pairs(b) do
+			if a[key] == nil then return false end
+		end
+		return true
+	end
+
 	local function snapshotEncoded()
 		local settings, err = collectSettings()
 		if not settings then return nil, err end
 		local encoded, encodeError = encodeJson(settings)
 		if not encoded then return nil, encodeError end
-		return encoded, settings
+		return copySnapshot(settings), settings
 	end
 
 	local function applySettings(settings)
@@ -290,7 +314,7 @@ return function(ctx)
 		if not ctx.Alive or not autosaveEnabled or not (loadedConfigName or loadedUserdata) then return end
 		local encoded, settings = snapshotEncoded()
 		if not encoded then return end
-		if encoded == lastSavedSnapshot then return end
+		if snapshotsEqual(encoded, lastSavedSnapshot) then return end
 		local errors = {}
 		if loadedConfigName then
 			local ok, err = writeJson(configPath(loadedConfigName), makePayload(settings))
@@ -353,8 +377,7 @@ return function(ctx)
 		local ok, warnings = applySettings(payload.settings)
 		if not ok then return false end
 		if warnings then warn("[RayHub] Config loaded with skipped settings: " .. warnings) end
-		local encoded = encodeJson(payload.settings)
-		lastSavedSnapshot = encoded
+		lastSavedSnapshot = copySnapshot(payload.settings)
 		if isUserdata then loadedConfigName = nil else loadedConfigName = configName end
 		loadedUserdata = isUserdata
 		return true
